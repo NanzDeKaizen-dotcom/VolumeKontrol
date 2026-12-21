@@ -36,6 +36,8 @@ class OverlayService : Service() {
         var aktif = false
     }
 
+    private class Baris(val nama: String, val stream: Int, val label: TextView, val bar: SeekBar)
+
     private lateinit var wm: WindowManager
     private lateinit var am: AudioManager
     private lateinit var nm: NotificationManager
@@ -43,25 +45,13 @@ class OverlayService : Service() {
     private lateinit var panel: LinearLayout
     private lateinit var status: TextView
     private var root: LinearLayout? = null
-    private val sliders = mutableListOf<Pair<Int, SeekBar>>()
-    private var updating = false
+    private val daftar = mutableListOf<Baris>()
 
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = refresh()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (intent?.action == "RELOAD" && aktif) {
-            rebuildOverlay()
-        }
-        return START_STICKY
-    }
 
     override fun onCreate() {
         super.onCreate()
@@ -78,12 +68,34 @@ class OverlayService : Service() {
         contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "STOP") {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == "RELOAD" && aktif) {
+            val x = params.x
+            val y = params.y
+            hapusOverlay()
+            buildOverlay()
+            params.x = x
+            params.y = y
+            root?.let { wm.updateViewLayout(it, params) }
+        }
+        return START_STICKY
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         aktif = false
         try { contentResolver.unregisterContentObserver(observer) } catch (e: Exception) {}
+        hapusOverlay()
+    }
+
+    private fun hapusOverlay() {
         root?.let { try { wm.removeView(it) } catch (e: Exception) {} }
         root = null
+        daftar.clear()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -100,6 +112,7 @@ class OverlayService : Service() {
             Intent(this, OverlayService::class.java).setAction("STOP"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        @Suppress("DEPRECATION")
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId)
         else Notification.Builder(this)
         @Suppress("DEPRECATION")
@@ -117,17 +130,26 @@ class OverlayService : Service() {
         }
     }
 
-    private fun rebuildOverlay() {
-        if (!::params.isInitialized) return
-        val x = params.x
-        val y = params.y
-        root?.let { try { wm.removeView(it) } catch (e: Exception) {} }
-        root = null
-        sliders.clear()
-        buildOverlay()
-        params.x = x
-        params.y = y
-        root?.let { wm.updateViewLayout(it, params) }
+    private fun bulat(warna: Int, alpha: Int) =
+        Color.argb(alpha, Color.red(warna), Color.green(warna), Color.blue(warna))
+
+    private fun teks(isi: String, warna: Int): TextView {
+        val t = TextView(this)
+        t.text = isi
+        t.textSize = 14f
+        t.setTextColor(warna)
+        t.setPadding(0, dp(8), 0, 0)
+        return t
+    }
+
+    private fun tombol(isi: String, aksi: () -> Unit): Button {
+        val b = Button(this)
+        b.text = isi
+        b.setOnClickListener {
+            aman(aksi)
+            refresh()
+        }
+        return b
     }
 
     @Suppress("DEPRECATION")
@@ -153,71 +175,49 @@ class OverlayService : Service() {
         bubble.text = "🔊"
         bubble.textSize = 24f
         bubble.gravity = Gravity.CENTER
-        val circle = GradientDrawable()
-        circle.shape = GradientDrawable.OVAL
-        circle.setColor(Color.argb(235, Color.red(cBubble), Color.green(cBubble), Color.blue(cBubble)))
-        bubble.background = circle
+        val lingkaran = GradientDrawable()
+        lingkaran.shape = GradientDrawable.OVAL
+        lingkaran.setColor(bulat(cBubble, 235))
+        bubble.background = lingkaran
         bubble.layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
 
         panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
-        panel.setPadding(dp(16), dp(12), dp(16), dp(16))
+        panel.setPadding(dp(16), dp(8), dp(16), dp(12))
         val bg = GradientDrawable()
         bg.cornerRadius = dp(16).toFloat()
-        bg.setColor(Color.argb(245, Color.red(cLatar), Color.green(cLatar), Color.blue(cLatar)))
+        bg.setColor(bulat(cLatar, 245))
         panel.background = bg
         panel.visibility = View.GONE
-        val pl = LinearLayout.LayoutParams(dp(270), LinearLayout.LayoutParams.WRAP_CONTENT)
-        pl.topMargin = dp(8)
-        panel.layoutParams = pl
+        panel.layoutParams = LinearLayout.LayoutParams(dp(290), LinearLayout.LayoutParams.WRAP_CONTENT)
 
-        status = TextView(this)
-        status.setTextColor(cTeks)
-        status.textSize = 14f
+        status = teks("", cTeks)
         panel.addView(status)
 
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        fun quick(label: String, action: () -> Unit) {
-            val b = Button(this)
-            b.text = label
-            b.setOnClickListener { action(); refresh() }
-            row.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val cepat = LinearLayout(this)
+        for (b in listOf(
+            tombol("Senyap") { senyap() },
+            tombol("Getar") { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE },
+            tombol("Keras") { keras() }
+        )) {
+            cepat.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        quick("Senyap") { setSilent() }
-        quick("Getar") { safe { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE } }
-        quick("Keras") { setLoud() }
-        panel.addView(row)
+        panel.addView(cepat)
 
-        val judulProfil = TextView(this)
-        judulProfil.text = "Profil"
-        judulProfil.setTextColor(cTeks)
-        judulProfil.textSize = 14f
-        judulProfil.setPadding(0, dp(8), 0, 0)
-        panel.addView(judulProfil)
-        val profRow = LinearLayout(this)
-        profRow.orientation = LinearLayout.HORIZONTAL
+        panel.addView(teks("Profil", cTeks))
+        val barisProfil = LinearLayout(this)
         for (p in Profil.semua(this)) {
-            val b = Button(this)
-            b.text = p.nama
-            b.setOnClickListener {
-                safe { Profil.terapkan(this, p) }
-                refresh()
-            }
-            profRow.addView(b)
+            barisProfil.addView(tombol(p.nama) { Profil.terapkan(this, p) })
         }
-        val profScroll = HorizontalScrollView(this)
-        profScroll.addView(profRow)
-        panel.addView(profScroll)
+        val gulir = HorizontalScrollView(this)
+        gulir.addView(barisProfil)
+        panel.addView(gulir)
 
-        addSlider("Media", AudioManager.STREAM_MUSIC, cTeks)
-        addSlider("Dering", AudioManager.STREAM_RING, cTeks)
-        addSlider("Alarm", AudioManager.STREAM_ALARM, cTeks)
+        tambahVolume("Media", AudioManager.STREAM_MUSIC, cTeks)
+        tambahVolume("Dering", AudioManager.STREAM_RING, cTeks)
+        tambahVolume("Alarm", AudioManager.STREAM_ALARM, cTeks)
 
-        val close = Button(this)
-        close.text = "Tutup gelembung"
-        close.setOnClickListener { stopSelf() }
-        panel.addView(close)
+        panel.addView(tombol("Tutup gelembung") { stopSelf() })
 
         val r = LinearLayout(this)
         r.orientation = LinearLayout.VERTICAL
@@ -230,7 +230,7 @@ class OverlayService : Service() {
             var startY = 0
             var touchX = 0f
             var touchY = 0f
-            var moved = false
+            var geser = false
             override fun onTouch(v: View, e: MotionEvent): Boolean {
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> {
@@ -238,19 +238,19 @@ class OverlayService : Service() {
                         startY = params.y
                         touchX = e.rawX
                         touchY = e.rawY
-                        moved = false
+                        geser = false
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = (e.rawX - touchX).toInt()
                         val dy = (e.rawY - touchY).toInt()
-                        if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
-                        if (moved) {
+                        if (abs(dx) > dp(6) || abs(dy) > dp(6)) geser = true
+                        if (geser) {
                             params.x = maxOf(0, startX + dx)
                             params.y = maxOf(0, startY + dy)
                             wm.updateViewLayout(r, params)
                         }
                     }
-                    MotionEvent.ACTION_UP -> if (!moved) togglePanel()
+                    MotionEvent.ACTION_UP -> if (!geser) bukaTutup()
                 }
                 return true
             }
@@ -259,76 +259,88 @@ class OverlayService : Service() {
         wm.addView(r, params)
     }
 
-    private fun addSlider(title: String, stream: Int, warnaTeks: Int) {
-        val label = TextView(this)
-        label.setTextColor(warnaTeks)
-        label.textSize = 14f
-        label.setPadding(0, dp(12), 0, 0)
+    private fun tambahVolume(nama: String, stream: Int, warna: Int) {
+        val label = teks(nama, warna)
         val bar = SeekBar(this)
         bar.max = am.getStreamMaxVolume(stream)
+
+        val baris = LinearLayout(this)
+        baris.gravity = Gravity.CENTER_VERTICAL
+        val kurang = tombol("−") { ubah(stream, am.getStreamVolume(stream) - 1) }
+        val tambah = tombol("+") { ubah(stream, am.getStreamVolume(stream) + 1) }
+        baris.addView(kurang, LinearLayout.LayoutParams(dp(48), dp(48)))
+        baris.addView(bar, LinearLayout.LayoutParams(0, dp(48), 1f))
+        baris.addView(tambah, LinearLayout.LayoutParams(dp(48), dp(48)))
+
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
-                val pct = if (s.max == 0) 0 else p * 100 / s.max
-                label.text = "$title: $pct%"
-                if (fromUser && !updating) safe { am.setStreamVolume(stream, p, 0) }
+                if (fromUser) {
+                    aman { ubah(stream, p) }
+                    label.text = "$nama: ${am.getStreamVolume(stream)}/${s.max}"
+                }
             }
             override fun onStartTrackingTouch(s: SeekBar) {}
-            override fun onStopTrackingTouch(s: SeekBar) {}
+            override fun onStopTrackingTouch(s: SeekBar) = refresh()
         })
+
         panel.addView(label)
-        panel.addView(bar)
-        sliders.add(Pair(stream, bar))
+        panel.addView(baris)
+        daftar.add(Baris(nama, stream, label, bar))
     }
 
-    private fun togglePanel() {
+    private fun ubah(stream: Int, nilai: Int) {
+        val v = nilai.coerceIn(0, am.getStreamMaxVolume(stream))
+        am.setStreamVolume(stream, v, AudioManager.FLAG_SHOW_UI)
+    }
+
+    private fun bukaTutup() {
         val r = root ?: return
         if (panel.visibility == View.VISIBLE) {
             panel.visibility = View.GONE
         } else {
-            val h = resources.displayMetrics.heightPixels
-            if (params.y > h * 0.3) params.y = (h * 0.1).toInt()
+            val tinggi = resources.displayMetrics.heightPixels
+            if (params.y > tinggi * 0.2) params.y = (tinggi * 0.05).toInt()
             refresh()
             panel.visibility = View.VISIBLE
-            wm.updateViewLayout(r, params)
         }
+        wm.updateViewLayout(r, params)
     }
 
-    private fun setSilent() {
+    private fun senyap() {
         if (!nm.isNotificationPolicyAccessGranted) {
-            Toast.makeText(this, "Izinkan akses 'Jangan Ganggu' dulu", Toast.LENGTH_LONG).show()
-            openDndSettings()
+            bukaIzin()
             return
         }
-        safe { am.ringerMode = AudioManager.RINGER_MODE_SILENT }
+        am.ringerMode = AudioManager.RINGER_MODE_SILENT
     }
 
-    private fun setLoud() {
-        safe {
-            am.ringerMode = AudioManager.RINGER_MODE_NORMAL
-            am.setStreamVolume(AudioManager.STREAM_RING, am.getStreamMaxVolume(AudioManager.STREAM_RING), 0)
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
-        }
+    private fun keras() {
+        am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        ubah(AudioManager.STREAM_RING, am.getStreamMaxVolume(AudioManager.STREAM_RING))
+        ubah(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
     }
 
-    private fun openDndSettings() {
+    private fun bukaIzin() {
+        Toast.makeText(this, "Izinkan akses 'Jangan Ganggu' dulu", Toast.LENGTH_LONG).show()
         val i = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(i)
     }
 
-    private fun safe(block: () -> Unit) {
+    private fun aman(aksi: () -> Unit) {
         try {
-            block()
+            aksi()
         } catch (e: SecurityException) {
-            Toast.makeText(this, "Butuh izin 'Jangan Ganggu' untuk perubahan ini", Toast.LENGTH_LONG).show()
-            openDndSettings()
+            bukaIzin()
         }
     }
 
     private fun refresh() {
-        updating = true
-        for ((stream, bar) in sliders) bar.progress = am.getStreamVolume(stream)
-        updating = false
+        for (b in daftar) {
+            val v = am.getStreamVolume(b.stream)
+            b.bar.progress = v
+            b.label.text = "${b.nama}: $v/${b.bar.max}"
+        }
         status.text = "Mode dering: " + when (am.ringerMode) {
             AudioManager.RINGER_MODE_SILENT -> "Senyap"
             AudioManager.RINGER_MODE_VIBRATE -> "Getar"
