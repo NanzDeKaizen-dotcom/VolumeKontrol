@@ -11,31 +11,77 @@ import android.widget.*
 object VolUi {
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
 
+    private fun audio(c: Context) = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private fun gagal(c: Context, e: Exception) {
+        Toast.makeText(c, "Gagal: ${e.message}", Toast.LENGTH_LONG).show()
+        if (e is SecurityException) {
+            c.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    private fun atur(c: Context, stream: Int, nilai: Int) {
+        try {
+            audio(c).setStreamVolume(stream, nilai, AudioManager.FLAG_SHOW_UI)
+        } catch (e: Exception) {
+            gagal(c, e)
+        }
+    }
+
     fun slider(c: Context, label: String, stream: Int, tc: Int): View {
-        val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val am = audio(c)
         val box = LinearLayout(c)
         box.orientation = LinearLayout.VERTICAL
         box.setPadding(0, dp(c, 4), 0, dp(c, 4))
+
         val t = TextView(c)
-        t.text = label
         t.setTextColor(tc)
         box.addView(t)
+
         val sb = SeekBar(c)
         sb.max = am.getStreamMaxVolume(stream)
-        sb.progress = am.getStreamVolume(stream)
+        var digeser = false
+
+        fun segarkan() {
+            val v = am.getStreamVolume(stream)
+            t.text = "$label: $v/${sb.max}"
+            if (!digeser) sb.progress = v
+        }
+
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                if (u) try { am.setStreamVolume(stream, p, 0) } catch (e: Exception) {}
+                if (u) {
+                    atur(c, stream, p)
+                    segarkan()
+                }
             }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {}
+            override fun onStartTrackingTouch(s: SeekBar?) { digeser = true }
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                digeser = false
+                segarkan()
+            }
         })
-        box.addView(sb)
+        box.addView(sb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(c, 36)))
+        segarkan()
+
+        val ulang = object : Runnable {
+            override fun run() {
+                segarkan()
+                box.postDelayed(this, 500)
+            }
+        }
+        box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { box.post(ulang) }
+            override fun onViewDetachedFromWindow(v: View) { box.removeCallbacks(ulang) }
+        })
         return box
     }
 
     fun modes(c: Context): View {
-        val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val am = audio(c)
         val row = LinearLayout(c)
         fun btn(t: String, mode: Int) {
             val b = Button(c)
@@ -43,12 +89,12 @@ object VolUi {
             b.setOnClickListener {
                 try {
                     am.ringerMode = mode
-                } catch (e: SecurityException) {
-                    Toast.makeText(c, "Izinkan akses Jangan Ganggu dulu", Toast.LENGTH_LONG).show()
-                    c.startActivity(
-                        Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
+                    if (mode == AudioManager.RINGER_MODE_NORMAL) {
+                        atur(c, AudioManager.STREAM_RING, am.getStreamMaxVolume(AudioManager.STREAM_RING))
+                        atur(c, AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+                    }
+                } catch (e: Exception) {
+                    gagal(c, e)
                 }
             }
             row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
