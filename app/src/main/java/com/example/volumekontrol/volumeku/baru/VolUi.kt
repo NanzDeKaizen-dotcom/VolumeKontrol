@@ -23,9 +23,29 @@ object VolUi {
         }
     }
 
+    private var pesan: Toast? = null
+
     private fun atur(c: Context, stream: Int, nilai: Int) {
         try {
-            audio(c).setStreamVolume(stream, nilai, AudioManager.FLAG_SHOW_UI)
+            val am = audio(c)
+            am.setStreamVolume(stream, nilai, AudioManager.FLAG_SHOW_UI)
+            // Kalau ditolak, coba naik/turun satu per satu
+            var coba = 0
+            while (am.getStreamVolume(stream) != nilai && coba < 16) {
+                val arah = if (nilai > am.getStreamVolume(stream)) AudioManager.ADJUST_RAISE
+                else AudioManager.ADJUST_LOWER
+                am.adjustStreamVolume(stream, arah, AudioManager.FLAG_SHOW_UI)
+                coba++
+            }
+            pesan?.cancel()
+            if (am.getStreamVolume(stream) != nilai) {
+                pesan = Toast.makeText(
+                    c,
+                    "Ditolak HP: minta $nilai, tetap ${am.getStreamVolume(stream)}, mode ${am.ringerMode}, terkunci ${am.isVolumeFixed}",
+                    Toast.LENGTH_LONG
+                )
+                pesan?.show()
+            }
         } catch (e: Exception) {
             gagal(c, e)
         }
