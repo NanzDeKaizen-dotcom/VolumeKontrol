@@ -1,6 +1,7 @@
 package volumeku.baru
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -142,6 +143,21 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Ikon diganti, tunggu beberapa detik", Toast.LENGTH_LONG).show()
     }
 
+    private fun ubahNama(i: Int) {
+        val et = EditText(this)
+        et.setText(ProfilVolume.nama(this, i))
+        AlertDialog.Builder(this)
+            .setTitle("Nama profil")
+            .setView(et)
+            .setPositiveButton("Simpan") { _, _ ->
+                ProfilVolume.ubahNama(this, i, et.text.toString())
+                restartBubble()
+                buildUi()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
     private fun buildUi() {
         val root = FrameLayout(this)
         root.setBackgroundColor(Prefs.int(this, "bg", 0xFF121212.toInt()))
@@ -168,6 +184,7 @@ class MainActivity : Activity() {
         col.addView(card(onBtn))
 
         Prefs.order(this).forEach { col.addView(card(VolUi.block(this, it, Color.WHITE))) }
+        Ekstra.slider(this, Color.WHITE).forEach { col.addView(card(it)) }
 
         // Warna & ukuran gelembung
         val sizeLabel = tv("Ukuran gelembung: ${Prefs.int(this, "size", 56)}")
@@ -261,23 +278,37 @@ class MainActivity : Activity() {
         profilBox.orientation = LinearLayout.VERTICAL
         profilBox.addView(tv("Profil volume (sekali ketuk)"))
         profilBox.addView(tv("Atur volume dulu sesuai mau, lalu tekan Simpan di profil itu.", 12f))
-        ProfilVolume.nama.forEachIndexed { i, n ->
+        val jml = ProfilVolume.jumlah(this)
+        for (i in 0 until jml) {
+            val n = ProfilVolume.nama(this, i)
+            profilBox.addView(tv(n, 15f))
             val row = LinearLayout(this)
-            row.gravity = android.view.Gravity.CENTER_VERTICAL
-            row.addView(tv(n), LinearLayout.LayoutParams(0, W, 1f))
-            val pakai = Button(this)
-            pakai.text = "Pakai"
-            pakai.setOnClickListener { ProfilVolume.terapkan(this, i); buildUi() }
-            val simpan = Button(this)
-            simpan.text = "Simpan"
-            simpan.setOnClickListener {
+            fun tbl(t: String, aksi: () -> Unit) {
+                val b = Button(this)
+                b.text = t
+                b.textSize = 11f
+                b.setOnClickListener { aksi() }
+                row.addView(b, LinearLayout.LayoutParams(0, W, 1f))
+            }
+            tbl("Pakai") { ProfilVolume.terapkan(this, i); buildUi() }
+            tbl("Simpan") {
                 ProfilVolume.simpan(this, i)
                 Toast.makeText(this, "Profil $n disimpan", Toast.LENGTH_SHORT).show()
             }
-            row.addView(pakai)
-            row.addView(simpan)
+            tbl("Nama") { ubahNama(i) }
+            tbl("Hapus") { ProfilVolume.hapus(this, i); restartBubble(); buildUi() }
             profilBox.addView(row)
         }
+        val tambah = Button(this)
+        tambah.text = "+ Tambah profil dari volume sekarang"
+        tambah.setOnClickListener {
+            if (!ProfilVolume.tambah(this)) {
+                Toast.makeText(this, "Maksimal ${ProfilVolume.MAKS} profil", Toast.LENGTH_SHORT).show()
+            }
+            restartBubble()
+            buildUi()
+        }
+        profilBox.addView(tambah)
         col.addView(card(profilBox))
 
         // Jalan otomatis saat HP menyala
@@ -287,6 +318,118 @@ class MainActivity : Activity() {
         boot.isChecked = Prefs.int(this, "boot", 1) == 1
         boot.setOnCheckedChangeListener { _, on -> Prefs.setInt(this, "boot", if (on) 1 else 0) }
         col.addView(card(vbox(boot, tv("Di Oppo, izinkan juga 'Mulai otomatis' untuk aplikasi ini di pengaturan HP.", 12f))))
+
+        // Profil otomatis saat headset / Bluetooth
+        val pilihan = ArrayList<String>()
+        pilihan.add("Tidak ada")
+        for (i in 0 until ProfilVolume.jumlah(this)) pilihan.add(ProfilVolume.nama(this, i))
+        fun spinner(key: String): Spinner {
+            val sp = Spinner(this)
+            sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, pilihan)
+            sp.setSelection((Prefs.int(this, key, -1) + 1).coerceIn(0, pilihan.size - 1))
+            sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    if (pos - 1 != Prefs.int(this@MainActivity, key, -1)) {
+                        Prefs.setInt(this@MainActivity, key, pos - 1)
+                    }
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+            return sp
+        }
+        col.addView(card(vbox(
+            tv("Profil otomatis (saat gelembung aktif)"),
+            tv("Saat headset atau Bluetooth tersambung:", 13f),
+            spinner("auto_on"),
+            tv("Saat headset atau Bluetooth dicabut:", 13f),
+            spinner("auto_off")
+        )))
+
+        // Slider tambahan di panel
+        fun saklar(teks: String, key: String): Switch {
+            val s = Switch(this)
+            s.text = teks
+            s.setTextColor(Color.WHITE)
+            s.isChecked = Prefs.int(this, key, 0) == 1
+            s.setOnCheckedChangeListener { _, on -> Prefs.setInt(this, key, if (on) 1 else 0) }
+            return s
+        }
+        col.addView(card(vbox(
+            tv("Slider tambahan"),
+            tv("Muncul di layar ini dan di panel gelembung.", 12f),
+            saklar("Volume Panggilan", "show_call"),
+            saklar("Volume Notifikasi", "show_notif")
+        )))
+
+        // Warna & tema panel
+        val temaPanel = LinearLayout(this)
+        listOf("Gelap" to 0, "Terang" to 1).forEach { (t, n) ->
+            val b = Button(this)
+            b.text = t
+            b.setOnClickListener {
+                Prefs.setInt(this, "panel_light", n)
+                Toast.makeText(this, "Panel $t tersimpan", Toast.LENGTH_SHORT).show()
+            }
+            temaPanel.addView(b, LinearLayout.LayoutParams(0, W, 1f))
+        }
+        val ikuti = Button(this)
+        ikuti.text = "Ikuti warna gelembung"
+        ikuti.setOnClickListener {
+            Prefs.setInt(this, "panel_color", 0)
+            Toast.makeText(this, "Panel ikut warna gelembung", Toast.LENGTH_SHORT).show()
+        }
+        col.addView(card(vbox(
+            tv("Warna & tema panel"),
+            colorRow(bubbleColors, "panel_color") {
+                Toast.makeText(this, "Warna panel tersimpan", Toast.LENGTH_SHORT).show()
+            },
+            ikuti,
+            temaPanel
+        )))
+
+        // Bass & equalizer (eksperimen)
+        val efekSw = Switch(this)
+        efekSw.text = "Aktifkan bass & equalizer"
+        efekSw.setTextColor(Color.WHITE)
+        efekSw.isChecked = Prefs.int(this, "efek_on", 0) == 1
+        efekSw.setOnCheckedChangeListener { _, on ->
+            Prefs.setInt(this, "efek_on", if (on) 1 else 0)
+            restartBubble()
+        }
+        val bassLabel = tv("Bass: ${Prefs.int(this, "bass", 0) / 10}%")
+        val bassBar = SeekBar(this)
+        bassBar.max = 100
+        bassBar.progress = Prefs.int(this, "bass", 0) / 10
+        bassBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                bassLabel.text = "Bass: $p%"
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                Prefs.setInt(this@MainActivity, "bass", (s?.progress ?: 0) * 10)
+                restartBubble()
+            }
+        })
+        val preset = ArrayList<String>()
+        preset.add("Tanpa preset")
+        preset.addAll(Efek.namaPreset(this))
+        val spPreset = Spinner(this)
+        spPreset.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, preset)
+        spPreset.setSelection((Prefs.int(this, "eq_preset", -1) + 1).coerceIn(0, preset.size - 1))
+        spPreset.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                if (pos - 1 != Prefs.int(this@MainActivity, "eq_preset", -1)) {
+                    Prefs.setInt(this@MainActivity, "eq_preset", pos - 1)
+                    restartBubble()
+                }
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        col.addView(card(vbox(
+            tv("Bass & equalizer (eksperimen)"),
+            tv("Hasilnya tergantung HP, bisa saja tidak terasa. Hanya aktif saat gelembung menyala.", 12f),
+            efekSw, bassLabel, bassBar, spPreset
+        )))
 
         // Ikon
         val ik = LinearLayout(this)
