@@ -1,376 +1,327 @@
-package com.example.volumekontrol
+package volumeku.baru
 
 import android.app.Activity
-import android.app.NotificationManager
-import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
-import android.database.ContentObserver
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import java.io.File
 
 class MainActivity : Activity() {
+    private val W = ViewGroup.LayoutParams.WRAP_CONTENT
+    private val M = ViewGroup.LayoutParams.MATCH_PARENT
+    private fun d(v: Int) = VolUi.dp(this, v)
 
-    private val reqWallpaper = 101
+    private val bubbleColors = intArrayOf(
+        0xFF2196F3.toInt(), 0xFFF44336.toInt(), 0xFF4CAF50.toInt(), 0xFFFF9800.toInt(),
+        0xFF9C27B0.toInt(), 0xFFE91E63.toInt(), 0xFF00BCD4.toInt(), 0xFFFFC107.toInt()
+    )
+    private val bgColors = intArrayOf(
+        0xFF121212.toInt(), 0xFF1A237E.toInt(), 0xFF004D40.toInt(), 0xFF4A148C.toInt(),
+        0xFF3E2723.toInt(), 0xFF263238.toInt(), 0xFF880E4F.toInt(), 0xFF000000.toInt()
+    )
+    private val names = mapOf(
+        "media" to "Volume Media", "ring" to "Volume Dering",
+        "alarm" to "Volume Alarm", "mode" to "Mode Suara"
+    )
 
-    private lateinit var am: AudioManager
-    private lateinit var nm: NotificationManager
-    private val sliders = mutableListOf<Pair<Int, SeekBar>>()
-    private lateinit var status: TextView
-    private var updating = false
-    private var warnaTeks = Color.BLACK
-
-    private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) = refresh()
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
+        }
+        buildUi()
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private fun tv(t: String, size: Float = 16f): TextView {
+        val x = TextView(this)
+        x.text = t
+        x.textSize = size
+        x.setTextColor(Color.WHITE)
+        return x
+    }
 
-        val latar = Tema.latar(this)
-        val bmp = Tema.wallpaper(this)
-        warnaTeks = if (bmp != null) Color.WHITE else Tema.teks(latar)
+    private fun card(v: View): View {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        val g = GradientDrawable()
+        g.cornerRadius = d(16).toFloat()
+        g.setColor(0x66000000)
+        box.background = g
+        box.setPadding(d(12), d(10), d(12), d(10))
+        box.addView(v)
+        val lp = LinearLayout.LayoutParams(M, W)
+        lp.bottomMargin = d(10)
+        box.layoutParams = lp
+        return box
+    }
 
-        val d = resources.displayMetrics.density
-        val pad = (20 * d).toInt()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad * 2, pad, pad)
+    private fun vbox(vararg views: View): View {
+        val l = LinearLayout(this)
+        l.orientation = LinearLayout.VERTICAL
+        views.forEach { l.addView(it) }
+        return l
+    }
+
+    private fun colorRow(colors: IntArray, key: String, after: () -> Unit): View {
+        val sc = HorizontalScrollView(this)
+        val row = LinearLayout(this)
+        colors.forEach { c ->
+            val dot = View(this)
+            val g = GradientDrawable()
+            g.shape = GradientDrawable.OVAL
+            g.setColor(c)
+            g.setStroke(d(2), Color.WHITE)
+            dot.background = g
+            val lp = LinearLayout.LayoutParams(d(38), d(38))
+            lp.setMargins(d(5), d(6), d(5), d(6))
+            dot.setOnClickListener { Prefs.setInt(this, key, c); after() }
+            row.addView(dot, lp)
         }
+        sc.addView(row)
+        return sc
+    }
 
-        root.addView(TextView(this).apply {
-            text = "Kontrol Volume"
-            textSize = 26f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(warnaTeks)
-        })
-        status = TextView(this).apply {
-            textSize = 14f
-            setPadding(0, pad / 2, 0, pad)
-            setTextColor(warnaTeks)
-        }
-        root.addView(status)
+    private fun isOn() = Prefs.int(this, "bubble_on", 0) == 1
 
-        root.addView(Button(this).apply {
-            text = "Aktifkan gelembung melayang"
-            setOnClickListener { startBubble() }
-        })
-        root.addView(Button(this).apply {
-            text = "Matikan gelembung"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, OverlayService::class.java))
+    private fun startBubble() {
+        val i = Intent(this, BubbleService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+    }
+
+    private fun restartBubble() {
+        if (isOn() && Settings.canDrawOverlays(this)) startBubble()
+    }
+
+    private fun toggleBubble() {
+        if (isOn()) {
+            stopService(Intent(this, BubbleService::class.java))
+            Prefs.setInt(this, "bubble_on", 0)
+        } else {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Izinkan 'Tampil di atas aplikasi lain', lalu kembali", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                return
             }
-        })
-
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun quick(label: String, action: () -> Unit) {
-            row.addView(Button(this).apply {
-                text = label
-                setOnClickListener { action(); refresh() }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            Prefs.setInt(this, "bubble_on", 1)
+            startBubble()
         }
-        quick("Senyap") { setSilent() }
-        quick("Getar") { safe { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE } }
-        quick("Keras") { setLoud() }
-        root.addView(row)
+        buildUi()
+    }
 
-        addProfilSection(root)
+    private fun move(id: String, dir: Int) {
+        val l = Prefs.order(this)
+        val i = l.indexOf(id)
+        val j = i + dir
+        if (j < 0 || j >= l.size) return
+        l[i] = l[j].also { l[j] = l[i] }
+        Prefs.setStr(this, "order", l.joinToString(","))
+        buildUi()
+        restartBubble()
+    }
 
-        addSlider(root, "Media (musik/video)", AudioManager.STREAM_MUSIC)
-        addSlider(root, "Dering", AudioManager.STREAM_RING)
-        addSlider(root, "Alarm", AudioManager.STREAM_ALARM)
-
-        addPaketRow(root)
-        addColorRow(root, "Warna gelembung", Tema.warnaGelembung) { hex ->
-            Tema.simpanGelembung(this, hex)
-            terapkan()
+    private fun setIcon(name: String) {
+        val base = MainActivity::class.java.name.substringBeforeLast('.')
+        listOf("IconBiru", "IconMerah", "IconHijau").forEach {
+            packageManager.setComponentEnabledSetting(
+                ComponentName(this, "$base.$it"),
+                if (it == name) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
         }
-        addColorRow(root, "Warna latar (aplikasi & panel)", Tema.warnaLatar) { hex ->
-            Tema.simpanLatar(this, hex)
-            terapkan()
-        }
+        Toast.makeText(this, "Ikon diganti, tunggu beberapa detik", Toast.LENGTH_LONG).show()
+    }
 
-        judul(root, "Wallpaper")
-        root.addView(Button(this).apply {
-            text = "Pilih wallpaper dari galeri"
-            setOnClickListener { pilihWallpaper() }
-        })
-        root.addView(Button(this).apply {
-            text = "Hapus wallpaper"
-            setOnClickListener {
-                Tema.hapusWallpaper(this@MainActivity)
-                recreate()
-            }
-        })
-
-        val frame = FrameLayout(this)
-        frame.setBackgroundColor(latar)
-        val full = ViewGroup.LayoutParams.MATCH_PARENT
-        if (bmp != null) {
+    private fun buildUi() {
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Prefs.int(this, "bg", 0xFF121212.toInt()))
+        val wall = File(filesDir, "wall.jpg")
+        if (Prefs.int(this, "wall", 0) == 1 && wall.exists()) {
             val iv = ImageView(this)
-            iv.setImageBitmap(bmp)
             iv.scaleType = ImageView.ScaleType.CENTER_CROP
-            frame.addView(iv, FrameLayout.LayoutParams(full, full))
-            val scrim = View(this)
-            scrim.setBackgroundColor(Color.argb(110, 0, 0, 0))
-            frame.addView(scrim, FrameLayout.LayoutParams(full, full))
+            iv.setImageBitmap(BitmapFactory.decodeFile(wall.path))
+            root.addView(iv, FrameLayout.LayoutParams(M, M))
         }
-        val scroll = ScrollView(this)
-        scroll.addView(root)
-        frame.addView(scroll, FrameLayout.LayoutParams(full, full))
-        setContentView(frame)
-    }
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(d(16), d(40), d(16), d(24))
+        val sv = ScrollView(this)
+        sv.addView(col)
+        root.addView(sv, FrameLayout.LayoutParams(M, M))
 
-    private fun judul(parent: LinearLayout, teks: String) {
-        val d = resources.displayMetrics.density
-        parent.addView(TextView(this).apply {
-            text = teks
-            textSize = 16f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(warnaTeks)
-            setPadding(0, (24 * d).toInt(), 0, (6 * d).toInt())
-        })
-    }
+        col.addView(tv("Volumeku", 28f))
+        col.addView(tv(" ", 8f))
 
-    private fun terapkan() {
-        if (OverlayService.aktif) {
-            startService(Intent(this, OverlayService::class.java).setAction("RELOAD"))
-        }
-        recreate()
-    }
+        val onBtn = Button(this)
+        onBtn.text = if (isOn()) "Matikan Gelembung" else "Nyalakan Gelembung"
+        onBtn.setOnClickListener { toggleBubble() }
+        col.addView(card(onBtn))
 
-    private fun tombolWarna(label: String, warna: Int, onClick: () -> Unit): Button {
-        val d = resources.displayMetrics.density
-        val shape = GradientDrawable()
-        shape.setColor(warna)
-        shape.cornerRadius = 8 * d
-        shape.setStroke(maxOf(1, d.toInt()), Color.GRAY)
-        val b = Button(this)
-        b.text = label
-        b.background = shape
-        b.setTextColor(Tema.teks(warna))
-        b.setOnClickListener { onClick() }
-        return b
-    }
+        Prefs.order(this).forEach { col.addView(card(VolUi.block(this, it, Color.WHITE))) }
 
-    private fun margin(): LinearLayout.LayoutParams {
-        val d = resources.displayMetrics.density
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        lp.setMargins(0, 0, (8 * d).toInt(), 0)
-        return lp
-    }
-
-    private fun addPaketRow(parent: LinearLayout) {
-        judul(parent, "Tema siap pakai")
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        for ((nama, gHex, lHex) in Tema.paket) {
-            val b = tombolWarna(nama, Color.parseColor(lHex)) {
-                Tema.simpanPaket(this, gHex, lHex)
-                terapkan()
+        // Warna & ukuran gelembung
+        val sizeLabel = tv("Ukuran gelembung: ${Prefs.int(this, "size", 56)}")
+        val sizeBar = SeekBar(this)
+        sizeBar.max = 80
+        sizeBar.progress = Prefs.int(this, "size", 56) - 40
+        sizeBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                sizeLabel.text = "Ukuran gelembung: ${p + 40}"
             }
-            row.addView(b, margin())
-        }
-        val hs = HorizontalScrollView(this)
-        hs.addView(row)
-        parent.addView(hs)
-    }
-
-    private fun addColorRow(
-        parent: LinearLayout,
-        title: String,
-        options: List<Pair<String, String>>,
-        onPick: (String) -> Unit
-    ) {
-        judul(parent, title)
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        for ((name, hex) in options) {
-            val b = tombolWarna(name, Color.parseColor(hex)) { onPick(hex) }
-            row.addView(b, margin())
-        }
-        val hs = HorizontalScrollView(this)
-        hs.addView(row)
-        parent.addView(hs)
-    }
-
-    private fun addProfilSection(parent: LinearLayout) {
-        judul(parent, "Profil volume")
-        parent.addView(TextView(this).apply {
-            text = "Ketuk untuk memakai. Tahan lama untuk menghapus profil buatanmu."
-            textSize = 12f
-            setTextColor(warnaTeks)
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                Prefs.setInt(this@MainActivity, "size", (s?.progress ?: 16) + 40)
+                restartBubble()
+            }
         })
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        for (p in Profil.semua(this)) {
+        col.addView(card(vbox(
+            tv("Warna gelembung"),
+            colorRow(bubbleColors, "bubble") { restartBubble() },
+            sizeLabel, sizeBar
+        )))
+
+        // Latar
+        val pick = Button(this)
+        pick.text = "Pilih Wallpaper dari Galeri"
+        pick.setOnClickListener {
+            val i = Intent(Intent.ACTION_GET_CONTENT)
+            i.type = "image/*"
+            startActivityForResult(i, 1)
+        }
+        val del = Button(this)
+        del.text = "Hapus Wallpaper"
+        del.setOnClickListener { Prefs.setInt(this, "wall", 0); buildUi() }
+        col.addView(card(vbox(
+            tv("Warna latar"),
+            colorRow(bgColors, "bg") { Prefs.setInt(this, "wall", 0); buildUi() },
+            pick, del
+        )))
+
+        // Susunan
+        val order = Prefs.order(this)
+        val sus = LinearLayout(this)
+        sus.orientation = LinearLayout.VERTICAL
+        sus.addView(tv("Atur susunan tombol"))
+        order.forEach { id ->
+            val row = LinearLayout(this)
+            row.gravity = android.view.Gravity.CENTER_VERTICAL
+            val name = tv(names[id] ?: id)
+            row.addView(name, LinearLayout.LayoutParams(0, W, 1f))
+            val up = Button(this); up.text = "▲"; up.setOnClickListener { move(id, -1) }
+            val dn = Button(this); dn.text = "▼"; dn.setOnClickListener { move(id, 1) }
+            row.addView(up); row.addView(dn)
+            sus.addView(row)
+        }
+        col.addView(card(sus))
+
+        // Tampilan gelembung lanjutan
+        val alphaLabel = tv("Kejelasan saat diam: ${Prefs.int(this, "alpha", 60)}% (100% = tidak memudar)")
+        val alphaBar = SeekBar(this)
+        alphaBar.max = 80
+        alphaBar.progress = Prefs.int(this, "alpha", 60) - 20
+        alphaBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                alphaLabel.text = "Kejelasan saat diam: ${p + 20}% (100% = tidak memudar)"
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                Prefs.setInt(this@MainActivity, "alpha", (s?.progress ?: 40) + 20)
+                restartBubble()
+            }
+        })
+        val bentuk = LinearLayout(this)
+        listOf("Bulat" to 0, "Kotak" to 1).forEach { (t, n) ->
             val b = Button(this)
-            b.text = p.nama
-            b.setOnClickListener { terapkanProfil(p) }
-            b.setOnLongClickListener {
-                if (Profil.kustom(this).any { it.nama == p.nama }) {
-                    Profil.hapus(this, p.nama)
-                    terapkan()
+            b.text = t
+            b.setOnClickListener { Prefs.setInt(this, "shape", n); restartBubble() }
+            bentuk.addView(b, LinearLayout.LayoutParams(0, W, 1f))
+        }
+        val snap = Switch(this)
+        snap.text = "Menempel ke tepi layar saat diam"
+        snap.setTextColor(Color.WHITE)
+        snap.isChecked = Prefs.int(this, "snap", 1) == 1
+        snap.setOnCheckedChangeListener { _, on -> Prefs.setInt(this, "snap", if (on) 1 else 0) }
+        col.addView(card(vbox(
+            tv("Bentuk & tampilan gelembung"),
+            bentuk, alphaLabel, alphaBar, snap
+        )))
+
+        // Profil volume
+        val profilBox = LinearLayout(this)
+        profilBox.orientation = LinearLayout.VERTICAL
+        profilBox.addView(tv("Profil volume (sekali ketuk)"))
+        profilBox.addView(tv("Atur volume dulu sesuai mau, lalu tekan Simpan di profil itu.", 12f))
+        ProfilVolume.nama.forEachIndexed { i, n ->
+            val row = LinearLayout(this)
+            row.gravity = android.view.Gravity.CENTER_VERTICAL
+            row.addView(tv(n), LinearLayout.LayoutParams(0, W, 1f))
+            val pakai = Button(this)
+            pakai.text = "Pakai"
+            pakai.setOnClickListener { ProfilVolume.terapkan(this, i); buildUi() }
+            val simpan = Button(this)
+            simpan.text = "Simpan"
+            simpan.setOnClickListener {
+                ProfilVolume.simpan(this, i)
+                Toast.makeText(this, "Profil $n disimpan", Toast.LENGTH_SHORT).show()
+            }
+            row.addView(pakai)
+            row.addView(simpan)
+            profilBox.addView(row)
+        }
+        col.addView(card(profilBox))
+
+        // Jalan otomatis saat HP menyala
+        val boot = Switch(this)
+        boot.text = "Nyalakan gelembung otomatis saat HP menyala"
+        boot.setTextColor(Color.WHITE)
+        boot.isChecked = Prefs.int(this, "boot", 1) == 1
+        boot.setOnCheckedChangeListener { _, on -> Prefs.setInt(this, "boot", if (on) 1 else 0) }
+        col.addView(card(vbox(boot, tv("Di Oppo, izinkan juga 'Mulai otomatis' untuk aplikasi ini di pengaturan HP.", 12f))))
+
+        // Ikon
+        val ik = LinearLayout(this)
+        listOf("Biru" to "IconBiru", "Merah" to "IconMerah", "Hijau" to "IconHijau").forEach { (t, n) ->
+            val b = Button(this)
+            b.text = t
+            b.setOnClickListener { setIcon(n) }
+            ik.addView(b, LinearLayout.LayoutParams(0, W, 1f))
+        }
+        col.addView(card(vbox(tv("Warna ikon aplikasi"), ik)))
+
+        setContentView(root)
+    }
+
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        val uri = data?.data
+        if (req == 1 && res == RESULT_OK && uri != null) {
+            try {
+                val bounds = BitmapFactory.Options()
+                bounds.inJustDecodeBounds = true
+                contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var s = 1
+                while (bounds.outWidth / s > 1600) s *= 2
+                val opt = BitmapFactory.Options()
+                opt.inSampleSize = s
+                val bmp = contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, opt) }
+                File(filesDir, "wall.jpg").outputStream().use {
+                    bmp!!.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it)
                 }
-                true
-            }
-            row.addView(b, margin())
-        }
-        val hs = HorizontalScrollView(this)
-        hs.addView(row)
-        parent.addView(hs)
-
-        val input = EditText(this)
-        input.hint = "Nama profil baru"
-        input.setTextColor(warnaTeks)
-        input.setHintTextColor(Color.GRAY)
-        input.isSingleLine = true
-        parent.addView(input)
-        val simpan = Button(this)
-        simpan.text = "Simpan volume sekarang sebagai profil"
-        simpan.setOnClickListener {
-            val nama = input.text.toString()
-            if (nama.isBlank()) {
-                Toast.makeText(this, "Isi nama profil dulu", Toast.LENGTH_SHORT).show()
-            } else {
-                Profil.simpanSaatIni(this, nama)
-                terapkan()
-            }
-        }
-        parent.addView(simpan)
-    }
-
-    private fun terapkanProfil(p: ProfilVolume) {
-        if (p.mode == AudioManager.RINGER_MODE_SILENT && !nm.isNotificationPolicyAccessGranted) {
-            Toast.makeText(this, "Izinkan akses 'Jangan Ganggu' dulu", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-            return
-        }
-        safe { Profil.terapkan(this, p) }
-        refresh()
-    }
-
-    private fun pilihWallpaper() {
-        val i = Intent(Intent.ACTION_GET_CONTENT)
-        i.type = "image/*"
-        startActivityForResult(Intent.createChooser(i, "Pilih wallpaper"), reqWallpaper)
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == reqWallpaper && resultCode == RESULT_OK) {
-            val uri = data?.data
-            if (uri != null && Tema.simpanWallpaper(this, uri)) {
-                recreate()
-            } else {
+                Prefs.setInt(this, "wall", 1)
+                buildUi()
+            } catch (e: Exception) {
                 Toast.makeText(this, "Gagal memuat gambar", Toast.LENGTH_LONG).show()
             }
         }
-    }
-
-    private fun startBubble() {
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(
-                this,
-                "Nyalakan izin 'Tampil di atas aplikasi lain', lalu kembali dan tekan tombol ini lagi",
-                Toast.LENGTH_LONG
-            ).show()
-            startActivity(
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-            )
-            return
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
-        }
-        val i = Intent(this, OverlayService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-        Toast.makeText(this, "Gelembung aktif. Ketuk gelembung untuk atur volume", Toast.LENGTH_LONG).show()
-        moveTaskToBack(true)
-    }
-
-    private fun addSlider(parent: LinearLayout, title: String, stream: Int) {
-        val d = resources.displayMetrics.density
-        val label = TextView(this).apply {
-            textSize = 16f
-            setTextColor(warnaTeks)
-            setPadding(0, (24 * d).toInt(), 0, 0)
-        }
-        val bar = SeekBar(this).apply {
-            max = am.getStreamMaxVolume(stream)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
-                    val pct = if (s.max == 0) 0 else p * 100 / s.max
-                    label.text = "$title: $pct%"
-                    if (fromUser && !updating) safe { am.setStreamVolume(stream, p, 0) }
-                }
-                override fun onStartTrackingTouch(s: SeekBar) {}
-                override fun onStopTrackingTouch(s: SeekBar) {}
-            })
-        }
-        parent.addView(label)
-        parent.addView(bar)
-        sliders.add(Pair(stream, bar))
-    }
-
-    private fun setSilent() {
-        if (!nm.isNotificationPolicyAccessGranted) {
-            Toast.makeText(this, "Izinkan akses 'Jangan Ganggu' dulu agar mode senyap bisa dipakai", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-            return
-        }
-        safe { am.ringerMode = AudioManager.RINGER_MODE_SILENT }
-    }
-
-    private fun setLoud() {
-        safe {
-            am.ringerMode = AudioManager.RINGER_MODE_NORMAL
-            am.setStreamVolume(AudioManager.STREAM_RING, am.getStreamMaxVolume(AudioManager.STREAM_RING), 0)
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
-        }
-    }
-
-    private fun safe(block: () -> Unit) {
-        try { block() } catch (e: SecurityException) {
-            Toast.makeText(this, "Butuh izin 'Jangan Ganggu' untuk perubahan ini", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-        }
-    }
-
-    private fun refresh() {
-        updating = true
-        for ((stream, bar) in sliders) bar.progress = am.getStreamVolume(stream)
-        updating = false
-        status.text = "Mode dering: " + when (am.ringerMode) {
-            AudioManager.RINGER_MODE_SILENT -> "Senyap"
-            AudioManager.RINGER_MODE_VIBRATE -> "Getar"
-            else -> "Normal"
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
-        refresh()
-    }
-
-    override fun onPause() {
-        super.onPause()
-        contentResolver.unregisterContentObserver(observer)
     }
 }
