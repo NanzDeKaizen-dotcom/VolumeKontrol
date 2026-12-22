@@ -11,6 +11,11 @@ import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.view.View
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.widget.Button
 import android.widget.Toast
 
 // Profil volume sekali ketuk (bisa ganti nama, tambah, hapus)
@@ -204,5 +209,46 @@ class BubbleTile : TileService() {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
         }
         segarkan()
+    }
+}
+
+// Gaya tombol: kaca gelap membulat (pil), atau berwarna penuh
+object Gaya {
+    private fun gelap(c: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(c, hsv)
+        hsv[2] = hsv[2] * 0.75f
+        return Color.HSVToColor(hsv)
+    }
+
+    private fun bentuk(c: Context, warna: Int, garis: Int): GradientDrawable {
+        val g = GradientDrawable()
+        g.cornerRadius = VolUi.dp(c, 30).toFloat()
+        g.setColor(warna)
+        if (garis != 0) g.setStroke(VolUi.dp(c, 1), garis)
+        return g
+    }
+
+    fun pill(c: Context, teks: String, solid: Int? = null, aksi: () -> Unit): Button {
+        val b = Button(c)
+        b.text = teks
+        b.isAllCaps = false
+        b.setTextColor(Color.WHITE)
+        b.textSize = 13f
+        b.typeface = Typeface.DEFAULT_BOLD
+        b.stateListAnimator = null
+        b.minHeight = 0
+        b.minimumHeight = 0
+        b.minWidth = 0
+        b.minimumWidth = 0
+        b.setPadding(VolUi.dp(c, 12), VolUi.dp(c, 10), VolUi.dp(c, 12), VolUi.dp(c, 10))
+        val normal = if (solid != null) bentuk(c, solid, 0) else bentuk(c, 0x55000000, 0x33FFFFFF)
+        val tekan = if (solid != null) bentuk(c, gelap(solid), 0) else bentuk(c, 0x99000000.toInt(), 0x55FFFFFF)
+        val sl = StateListDrawable()
+        sl.addState(intArrayOf(android.R.attr.state_pressed), tekan)
+        sl.addState(intArrayOf(), normal)
+        b.background = sl
+        b.setOnClickListener { aksi() }
+        return b
     }
 }
