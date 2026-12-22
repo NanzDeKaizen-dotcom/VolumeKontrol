@@ -14,6 +14,7 @@ import android.view.*
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.abs
 
 class BubbleView(c: Context, private val col: Int, private val shape: Int) : View(c) {
@@ -229,6 +230,21 @@ class BubbleService : Service() {
         return row
     }
 
+    // Baris tombol profil volume (sekali ketuk)
+    private fun profilRow(): View {
+        val row = LinearLayout(this)
+        ProfilVolume.nama.forEachIndexed { i, n ->
+            val b = Button(this)
+            b.text = n
+            b.textSize = 10f
+            b.minWidth = 0
+            b.setPadding(0, 0, 0, 0)
+            b.setOnClickListener { ProfilVolume.terapkan(this, i) }
+            row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        return row
+    }
+
     private fun togglePanel(blp: WindowManager.LayoutParams, bsize: Int) {
         if (panel != null) { closePanel(); return }
         val color = Prefs.int(this, "bubble", 0xFF2196F3.toInt())
@@ -244,6 +260,7 @@ class BubbleService : Service() {
         val pad = VolUi.dp(this, 14)
         box.setPadding(pad, pad, pad, pad)
         box.background = bg
+        box.addView(profilRow())
         box.addView(stepRow("Media", AudioManager.STREAM_MUSIC))
         box.addView(stepRow("Dering", AudioManager.STREAM_RING))
         Prefs.order(this).forEach { box.addView(VolUi.block(this, it, Color.WHITE)) }
