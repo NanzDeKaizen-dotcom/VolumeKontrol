@@ -1,5 +1,6 @@
 package volumeku.baru
 
+import android.animation.ValueAnimator
 import android.app.*
 import android.content.Context
 import android.content.Intent
@@ -17,18 +18,33 @@ import android.provider.Settings
 import android.view.*
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.abs
 
 class BubbleView(c: Context, private val col: Int, private val shape: Int) : View(c) {
+    var mode = 2        // 0 senyap, 1 getar, 2 normal
+    var aktif = false   // musik sedang diputar
+    var pulse = 0f
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
     override fun onDraw(cv: Canvas) {
         cv.scale(width / 108f, width / 108f)
+        val d = if (aktif) 7f * (1f - pulse) else 0f
         p.style = Paint.Style.FILL
         p.color = col
-        if (shape == 1) cv.drawRoundRect(RectF(2f, 2f, 106f, 106f), 28f, 28f, p)
-        else cv.drawCircle(54f, 54f, 52f, p)
+        if (shape == 1) cv.drawRoundRect(RectF(2f + d, 2f + d, 106f - d, 106f - d), 28f, 28f, p)
+        else cv.drawCircle(54f, 54f, 52f - d, p)
+        if (aktif) {
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 4f
+            p.color = Color.WHITE
+            p.alpha = (pulse * 150).toInt()
+            if (shape == 1) cv.drawRoundRect(RectF(3f, 3f, 105f, 105f), 28f, 28f, p)
+            else cv.drawCircle(54f, 54f, 51f, p)
+        }
+        p.style = Paint.Style.FILL
         p.color = Color.WHITE
         val sp = Path()
         sp.moveTo(30f, 46f); sp.lineTo(42f, 46f); sp.lineTo(56f, 34f)
@@ -37,8 +53,25 @@ class BubbleView(c: Context, private val col: Int, private val shape: Int) : Vie
         p.style = Paint.Style.STROKE
         p.strokeWidth = 5f
         p.strokeCap = Paint.Cap.ROUND
-        cv.drawArc(RectF(50f, 38f, 82f, 70f), -50f, 100f, false, p)
-        cv.drawArc(RectF(40f, 26f, 96f, 82f), -50f, 100f, false, p)
+        p.strokeJoin = Paint.Join.ROUND
+        when (mode) {
+            0 -> {
+                cv.drawLine(64f, 44f, 84f, 64f, p)
+                cv.drawLine(84f, 44f, 64f, 64f, p)
+            }
+            1 -> {
+                val z1 = Path()
+                z1.moveTo(64f, 40f); z1.lineTo(70f, 47f); z1.lineTo(64f, 54f); z1.lineTo(70f, 61f); z1.lineTo(64f, 68f)
+                cv.drawPath(z1, p)
+                val z2 = Path()
+                z2.moveTo(76f, 40f); z2.lineTo(82f, 47f); z2.lineTo(76f, 54f); z2.lineTo(82f, 61f); z2.lineTo(76f, 68f)
+                cv.drawPath(z2, p)
+            }
+            else -> {
+                cv.drawArc(RectF(50f, 38f, 82f, 70f), -50f, 100f, false, p)
+                cv.drawArc(RectF(40f, 26f, 96f, 82f), -50f, 100f, false, p)
+            }
+        }
     }
 }
 
@@ -53,6 +86,114 @@ class BubbleService : Service() {
     private var lastTap = 0L
     private var audioCb: AudioDeviceCallback? = null
     private var mulai = 0L
+    private var bv: BubbleView? = null
+    private var anim: ValueAnimator? = null
+    private var dimView: View? = null
+    private var dimLp: WindowManager.LayoutParams? = null
+
+    // Gelembung hidup: ikon ikut mode suara, berdenyut saat musik diputar
+    private val tick = object : Runnable {
+        override fun run() {
+            val v = bv
+            if (v != null) {
+                val a = am()
+                var ubah = false
+                val m = a.ringerMode
+                if (v.mode != m) { v.mode = m; ubah = true }
+                val aktif = a.isMusicActive
+                if (v.aktif != aktif) { v.aktif = aktif; ubah = true; aturPulse(aktif) }
+                if (ubah) v.invalidate()
+            }
+            handler.postDelayed(this, 600)
+        }
+    }
+
+    private fun aturPulse(on: Boolean) {
+        anim?.cancel()
+        anim = null
+        val v = bv ?: return
+        if (on) {
+            val a = ValueAnimator.ofFloat(0f, 1f)
+            a.duration = 650
+            a.repeatCount = ValueAnimator.INFINITE
+            a.repeatMode = ValueAnimator.REVERSE
+            a.addUpdateListener {
+                v.pulse = it.animatedValue as Float
+                v.invalidate()
+            }
+            a.start()
+            anim = a
+        } else {
+            v.pulse = 0f
+            v.invalidate()
+        }
+    }
+
+    // Redup layar ekstra: lapisan hitam transparan di atas layar
+    private fun keAtas(v: View?, lp: WindowManager.LayoutParams?) {
+        if (v == null || lp == null) return
+        try {
+            wm.removeView(v)
+            wm.addView(v, lp)
+        } catch (e: Exception) {}
+    }
+
+    private fun aturDim() {
+        val persen = if (Prefs.int(this, "dim_on", 0) == 1) Prefs.int(this, "dim", 0).coerceIn(0, 75) else 0
+        if (persen == 0) {
+            try { dimView?.let { wm.removeView(it) } } catch (e: Exception) {}
+            dimView = null
+            dimLp = null
+            return
+        }
+        val a = persen / 100f
+        val lama = dimLp
+        val dv = dimView
+        if (dv != null && lama != null) {
+            lama.alpha = a
+            try { wm.updateViewLayout(dv, lama) } catch (e: Exception) {}
+            return
+        }
+        val v = View(this)
+        v.setBackgroundColor(Color.BLACK)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, type(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.alpha = a
+        wm.addView(v, lp)
+        dimView = v
+        dimLp = lp
+        keAtas(bubble, bubbleLp)
+    }
+
+    private fun dimRow(tc: Int): View {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        val t = TextView(this)
+        t.setTextColor(tc)
+        val sb = SeekBar(this)
+        sb.max = 75
+        sb.progress = if (Prefs.int(this, "dim_on", 0) == 1) Prefs.int(this, "dim", 0).coerceIn(0, 75) else 0
+        t.text = "Redup layar: ${sb.progress}%"
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                t.text = "Redup layar: $p%"
+                if (u) {
+                    Prefs.setInt(this@BubbleService, "dim", p)
+                    Prefs.setInt(this@BubbleService, "dim_on", if (p > 0) 1 else 0)
+                    aturDim()
+                }
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        box.addView(t)
+        box.addView(sb)
+        return box
+    }
 
     private val idle = Runnable { redup() }
 
@@ -64,8 +205,13 @@ class BubbleService : Service() {
     }
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
+        if (i?.action == "DIM") {
+            aturDim()
+            return START_STICKY
+        }
         startFg()
         removeViews()
+        aturDim()
         addBubble()
         Efek.terapkan(this)
         daftarCallback()
@@ -104,6 +250,12 @@ class BubbleService : Service() {
     private fun removeViews() {
         handler.removeCallbacksAndMessages(null)
         pendingSingle = null
+        anim?.cancel()
+        anim = null
+        bv = null
+        try { dimView?.let { wm.removeView(it) } } catch (e: Exception) {}
+        dimView = null
+        dimLp = null
         try { panel?.let { wm.removeView(it) } } catch (e: Exception) {}
         try { hud?.let { wm.removeView(it) } } catch (e: Exception) {}
         try { bubble?.let { wm.removeView(it) } } catch (e: Exception) {}
@@ -322,6 +474,8 @@ class BubbleService : Service() {
         })
         wm.addView(v, lp)
         bubble = v
+        bv = v
+        handler.post(tick)
         jadwalkanRedup()
     }
 
@@ -341,18 +495,15 @@ class BubbleService : Service() {
             t.text = "$label ${am().getStreamVolume(stream)}/${am().getStreamMaxVolume(stream)}"
         }
         fun tombol(teks: String, arah: Int): Button {
-            val b = Button(this)
-            b.text = teks
-            b.setOnClickListener {
+            return Gaya.pill(this, teks, null) {
                 try { am().adjustStreamVolume(stream, arah, AudioManager.FLAG_SHOW_UI) } catch (e: Exception) {}
                 segarkan()
             }
-            return b
         }
         segarkan()
-        row.addView(tombol("−", AudioManager.ADJUST_LOWER))
+        row.addView(tombol("−", AudioManager.ADJUST_LOWER), LinearLayout.LayoutParams(VolUi.dp(this, 52), ViewGroup.LayoutParams.WRAP_CONTENT))
         row.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(tombol("+", AudioManager.ADJUST_RAISE))
+        row.addView(tombol("+", AudioManager.ADJUST_RAISE), LinearLayout.LayoutParams(VolUi.dp(this, 52), ViewGroup.LayoutParams.WRAP_CONTENT))
         return row
     }
 
@@ -367,57 +518,4 @@ class BubbleService : Service() {
                 row = LinearLayout(this)
                 wrap.addView(row)
             }
-            val b = Button(this)
-            b.text = ProfilVolume.nama(this, i)
-            b.textSize = 10f
-            b.minWidth = 0
-            b.setPadding(0, 0, 0, 0)
-            b.setOnClickListener { ProfilVolume.terapkan(this, i) }
-            row!!.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        return wrap
-    }
-
-    private fun togglePanel(blp: WindowManager.LayoutParams, bsize: Int) {
-        if (panel != null) { closePanel(); return }
-        val light = Prefs.int(this, "panel_light", 0) == 1
-        val tc = if (light) 0xFF212121.toInt() else Color.WHITE
-        val pc = Prefs.int(this, "panel_color", 0)
-        val base = if (pc == 0) Prefs.int(this, "bubble", 0xFF2196F3.toInt()) else pc
-        val hsv = FloatArray(3)
-        Color.colorToHSV(base, hsv)
-        if (light) {
-            hsv[1] = hsv[1] * 0.2f
-            hsv[2] = 1f
-        } else {
-            hsv[2] = hsv[2] * 0.35f
-        }
-        val bg = GradientDrawable()
-        bg.cornerRadius = VolUi.dp(this, 20).toFloat()
-        bg.setColor(Color.HSVToColor(0xF0, hsv))
-
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        val pad = VolUi.dp(this, 14)
-        box.setPadding(pad, pad, pad, pad)
-        box.background = bg
-        box.addView(profilRow())
-        box.addView(stepRow("Media", AudioManager.STREAM_MUSIC, tc))
-        box.addView(stepRow("Dering", AudioManager.STREAM_RING, tc))
-        Prefs.order(this).forEach { box.addView(VolUi.block(this, it, tc)) }
-        Ekstra.slider(this, tc).forEach { box.addView(it) }
-
-        val w = VolUi.dp(this, 270)
-        val screenW = resources.displayMetrics.widthPixels
-        val lp = WindowManager.LayoutParams(
-            w, WindowManager.LayoutParams.WRAP_CONTENT, type(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        )
-        lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = minOf(blp.x, screenW - w)
-        lp.y = blp.y + bsize + VolUi.dp(this, 6)
-        wm.addView(box, lp)
-        panel = box
-    }
-}
+            val b = Gaya.pill(this, ProfilVolume.nama(this, i), null) { ProfilVolum
