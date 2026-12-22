@@ -475,4 +475,101 @@ class MainActivity : Activity() {
         bassBar.max = 100
         bassBar.progress = Prefs.int(this, "bass", 0) / 10
         bassBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            ov
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                bassLabel.text = "Bass: $p%"
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                Prefs.setInt(this@MainActivity, "bass", (s?.progress ?: 0) * 10)
+                restartBubble()
+            }
+        })
+        val preset = ArrayList<String>()
+        preset.add("Tanpa preset")
+        preset.addAll(Efek.namaPreset(this))
+        val spPreset = Spinner(this)
+        spPreset.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, preset)
+        spPreset.setSelection((Prefs.int(this, "eq_preset", -1) + 1).coerceIn(0, preset.size - 1))
+        spPreset.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                if (pos - 1 != Prefs.int(this@MainActivity, "eq_preset", -1)) {
+                    Prefs.setInt(this@MainActivity, "eq_preset", pos - 1)
+                    restartBubble()
+                }
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        masuk(card(vbox(
+            tv("Bass & equalizer (eksperimen)", 16f, Color.WHITE, true),
+            tv("Hasilnya tergantung HP, bisa saja tidak terasa. Hanya aktif saat gelembung menyala.", 12f, abu),
+            efekSw, bassLabel, bassBar, spPreset
+        )))
+
+        val ik = LinearLayout(this)
+        listOf(
+            Triple("Biru", "IconBiru", 0xFF2196F3.toInt()),
+            Triple("Merah", "IconMerah", 0xFFF44336.toInt()),
+            Triple("Hijau", "IconHijau", 0xFF4CAF50.toInt())
+        ).forEach { (t, n, w) ->
+            val b = Gaya.pill(this, t, w) { setIcon(n) }
+            val lp = LinearLayout.LayoutParams(0, W, 1f)
+            lp.setMargins(d(3), d(6), d(3), d(2))
+            ik.addView(b, lp)
+        }
+        masuk(card(vbox(tv("Warna ikon aplikasi", 16f, Color.WHITE, true), ik)))
+
+        // ===== Bar menu melayang =====
+        val nav = LinearLayout(this)
+        nav.orientation = LinearLayout.HORIZONTAL
+        nav.gravity = Gravity.CENTER
+        val ng = GradientDrawable()
+        ng.cornerRadius = d(40).toFloat()
+        ng.setColor(0xF2121820.toInt())
+        ng.setStroke(d(1), 0x33FFFFFF)
+        nav.background = ng
+        nav.setPadding(d(6), d(6), d(6), d(6))
+        fun tab(t: String, target: View?) {
+            val b = Gaya.pill(this, t, null) {
+                sv.smoothScrollTo(0, if (target == null) 0 else maxOf(0, target.top - d(24)))
+            }
+            b.textSize = 12f
+            val lp = LinearLayout.LayoutParams(0, W, 1f)
+            lp.setMargins(d(3), 0, d(3), 0)
+            nav.addView(b, lp)
+        }
+        tab("Beranda", null)
+        tab("Profil", tProfil)
+        tab("Tampilan", tTampilan)
+        tab("Lainnya", tLain)
+        val navLp = FrameLayout.LayoutParams(M, W, Gravity.BOTTOM)
+        navLp.setMargins(d(16), 0, d(16), d(16))
+        root.addView(nav, navLp)
+
+        setContentView(root)
+        sv.post { sv.scrollTo(0, scrollSimpan) }
+    }
+
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        val uri = data?.data
+        if (req == 1 && res == RESULT_OK && uri != null) {
+            try {
+                val bounds = BitmapFactory.Options()
+                bounds.inJustDecodeBounds = true
+                contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var s = 1
+                while (bounds.outWidth / s > 1600) s *= 2
+                val opt = BitmapFactory.Options()
+                opt.inSampleSize = s
+                val bmp = contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, opt) }
+                File(filesDir, "wall.jpg").outputStream().use {
+                    bmp!!.compress(Bitmap.CompressFormat.JPEG, 85, it)
+                }
+                Prefs.setInt(this, "wall", 1)
+                buildUi()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Gagal memuat gambar", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
