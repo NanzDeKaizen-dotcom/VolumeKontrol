@@ -5,11 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.*
 import android.widget.Button
 import android.widget.LinearLayout
@@ -44,6 +48,11 @@ class BubbleService : Service() {
     private var bubble: View? = null
     private var bubbleLp: WindowManager.LayoutParams? = null
     private var panel: View? = null
+    private var hud: TextView? = null
+    private var pendingSingle: Runnable? = null
+    private var lastTap = 0L
+    private var audioCb: AudioDeviceCallback? = null
+    private var mulai = 0L
 
     private val idle = Runnable { redup() }
 
@@ -58,11 +67,16 @@ class BubbleService : Service() {
         startFg()
         removeViews()
         addBubble()
+        Efek.terapkan(this)
+        daftarCallback()
         return START_STICKY
     }
 
     override fun onDestroy() {
         removeViews()
+        try { audioCb?.let { am().unregisterAudioDeviceCallback(it) } } catch (e: Exception) {}
+        audioCb = null
+        Efek.hentikan()
         super.onDestroy()
     }
 
@@ -89,11 +103,47 @@ class BubbleService : Service() {
 
     private fun removeViews() {
         handler.removeCallbacksAndMessages(null)
+        pendingSingle = null
         try { panel?.let { wm.removeView(it) } } catch (e: Exception) {}
+        try { hud?.let { wm.removeView(it) } } catch (e: Exception) {}
         try { bubble?.let { wm.removeView(it) } } catch (e: Exception) {}
         panel = null
+        hud = null
         bubble = null
         bubbleLp = null
+    }
+
+    // Profil otomatis saat headset / Bluetooth tersambung atau dicabut
+    private fun daftarCallback() {
+        val a = am()
+        try { audioCb?.let { a.unregisterAudioDeviceCallback(it) } } catch (e: Exception) {}
+        mulai = SystemClock.elapsedRealtime()
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                if (headset(addedDevices)) otomatis("auto_on")
+            }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                if (headset(removedDevices)) otomatis("auto_off")
+            }
+        }
+        try { a.registerAudioDeviceCallback(cb, handler) } catch (e: Exception) {}
+        audioCb = cb
+    }
+
+    private fun headset(d: Array<out AudioDeviceInfo>?): Boolean {
+        if (d == null) return false
+        return d.any {
+            it.isSink && (it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+        }
+    }
+
+    private fun otomatis(key: String) {
+        if (SystemClock.elapsedRealtime() - mulai < 1500) return
+        val i = Prefs.int(this, key, -1)
+        if (i in 0 until ProfilVolume.jumlah(this)) ProfilVolume.terapkan(this, i)
     }
 
     // Gelembung jadi samar dan menempel ke tepi kalau lama tidak disentuh
@@ -112,6 +162,79 @@ class BubbleService : Service() {
             lp.x = if (lp.x + lp.width / 2 < sw / 2) 0 else sw - lp.width
             try { wm.updateViewLayout(b, lp) } catch (e: Exception) {}
             Prefs.setInt(this, "bx", lp.x)
+        }
+    }
+
+    // Angka volume melayang saat tahan-geser
+    private fun tampilHud(teks: String) {
+        val lp0 = bubbleLp ?: return
+        if (hud == null) {
+            val t = TextView(this)
+            t.setTextColor(Color.WHITE)
+            t.textSize = 14f
+            t.setPadding(VolUi.dp(this, 12), VolUi.dp(this, 6), VolUi.dp(this, 12), VolUi.dp(this, 6))
+            val g = GradientDrawable()
+            g.cornerRadius = VolUi.dp(this, 14).toFloat()
+            g.setColor(0xDD000000.toInt())
+            t.background = g
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT
+            )
+            lp.gravity = Gravity.TOP or Gravity.START
+            val sw = resources.displayMetrics.widthPixels
+            lp.x = minOf(lp0.x, sw - VolUi.dp(this, 140))
+            lp.y = maxOf(0, lp0.y - VolUi.dp(this, 48))
+            wm.addView(t, lp)
+            hud = t
+        }
+        hud?.text = teks
+    }
+
+    private fun sembunyiHud() {
+        try { hud?.let { wm.removeView(it) } } catch (e: Exception) {}
+        hud = null
+    }
+
+    private fun teksMedia() =
+        "Media ${am().getStreamVolume(AudioManager.STREAM_MUSIC)}/${am().getStreamMaxVolume(AudioManager.STREAM_MUSIC)}"
+
+    // Ketuk dua kali: senyap <-> suara nyala
+    private fun ketukDua() {
+        val a = am()
+        try {
+            if (a.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                a.ringerMode = AudioManager.RINGER_MODE_SILENT
+                Toast.makeText(this, "Senyap", Toast.LENGTH_SHORT).show()
+            } else {
+                a.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                Toast.makeText(this, "Suara nyala", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: SecurityException) {
+            Toast.makeText(this, "Izinkan akses Jangan Ganggu dulu", Toast.LENGTH_LONG).show()
+            startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {}
+    }
+
+    private fun ketukan(lp: WindowManager.LayoutParams, size: Int) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTap < 300) {
+            pendingSingle?.let { handler.removeCallbacks(it) }
+            pendingSingle = null
+            lastTap = 0
+            ketukDua()
+        } else {
+            lastTap = now
+            val r = Runnable {
+                pendingSingle = null
+                togglePanel(lp, size)
+            }
+            pendingSingle = r
+            handler.postDelayed(r, 300)
         }
     }
 
@@ -139,6 +262,7 @@ class BubbleService : Service() {
                 lastStep = 0
                 v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 closePanel()
+                tampilHud(teksMedia())
             }
 
             override fun onTouch(view: View, e: MotionEvent): Boolean {
@@ -156,14 +280,15 @@ class BubbleService : Service() {
                             val step = ((ty - e.rawY) / VolUi.dp(this@BubbleService, 28)).toInt()
                             try {
                                 while (lastStep < step) {
-                                    am().adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                                    am().adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
                                     lastStep++
                                 }
                                 while (lastStep > step) {
-                                    am().adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                                    am().adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
                                     lastStep--
                                 }
                             } catch (ex: Exception) {}
+                            tampilHud(teksMedia())
                             return true
                         }
                         val dx = (e.rawX - tx).toInt()
@@ -182,11 +307,12 @@ class BubbleService : Service() {
                         handler.removeCallbacks(longPress)
                         if (volMode) {
                             volMode = false
+                            sembunyiHud()
                         } else if (moved) {
                             Prefs.setInt(this@BubbleService, "bx", lp.x)
                             Prefs.setInt(this@BubbleService, "by", lp.y)
                         } else if (e.action == MotionEvent.ACTION_UP) {
-                            togglePanel(lp, size)
+                            ketukan(lp, size)
                         }
                         jadwalkanRedup()
                     }
@@ -205,11 +331,11 @@ class BubbleService : Service() {
     }
 
     // Baris tombol − dan + untuk satu jenis volume
-    private fun stepRow(label: String, stream: Int): View {
+    private fun stepRow(label: String, stream: Int, tc: Int): View {
         val row = LinearLayout(this)
         row.gravity = Gravity.CENTER_VERTICAL
         val t = TextView(this)
-        t.setTextColor(Color.WHITE)
+        t.setTextColor(tc)
         t.gravity = Gravity.CENTER
         fun segarkan() {
             t.text = "$label ${am().getStreamVolume(stream)}/${am().getStreamMaxVolume(stream)}"
@@ -230,30 +356,45 @@ class BubbleService : Service() {
         return row
     }
 
-    // Baris tombol profil volume (sekali ketuk)
+    // Tombol profil volume (sekali ketuk), 4 per baris
     private fun profilRow(): View {
-        val row = LinearLayout(this)
-        ProfilVolume.nama.forEachIndexed { i, n ->
+        val wrap = LinearLayout(this)
+        wrap.orientation = LinearLayout.VERTICAL
+        val n = ProfilVolume.jumlah(this)
+        var row: LinearLayout? = null
+        for (i in 0 until n) {
+            if (i % 4 == 0) {
+                row = LinearLayout(this)
+                wrap.addView(row)
+            }
             val b = Button(this)
-            b.text = n
+            b.text = ProfilVolume.nama(this, i)
             b.textSize = 10f
             b.minWidth = 0
             b.setPadding(0, 0, 0, 0)
             b.setOnClickListener { ProfilVolume.terapkan(this, i) }
-            row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row!!.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        return row
+        return wrap
     }
 
     private fun togglePanel(blp: WindowManager.LayoutParams, bsize: Int) {
         if (panel != null) { closePanel(); return }
-        val color = Prefs.int(this, "bubble", 0xFF2196F3.toInt())
+        val light = Prefs.int(this, "panel_light", 0) == 1
+        val tc = if (light) 0xFF212121.toInt() else Color.WHITE
+        val pc = Prefs.int(this, "panel_color", 0)
+        val base = if (pc == 0) Prefs.int(this, "bubble", 0xFF2196F3.toInt()) else pc
         val hsv = FloatArray(3)
-        Color.colorToHSV(color, hsv)
-        hsv[2] = hsv[2] * 0.35f
+        Color.colorToHSV(base, hsv)
+        if (light) {
+            hsv[1] = hsv[1] * 0.2f
+            hsv[2] = 1f
+        } else {
+            hsv[2] = hsv[2] * 0.35f
+        }
         val bg = GradientDrawable()
         bg.cornerRadius = VolUi.dp(this, 20).toFloat()
-        bg.setColor(Color.HSVToColor(0xEE, hsv))
+        bg.setColor(Color.HSVToColor(0xF0, hsv))
 
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
@@ -261,9 +402,10 @@ class BubbleService : Service() {
         box.setPadding(pad, pad, pad, pad)
         box.background = bg
         box.addView(profilRow())
-        box.addView(stepRow("Media", AudioManager.STREAM_MUSIC))
-        box.addView(stepRow("Dering", AudioManager.STREAM_RING))
-        Prefs.order(this).forEach { box.addView(VolUi.block(this, it, Color.WHITE)) }
+        box.addView(stepRow("Media", AudioManager.STREAM_MUSIC, tc))
+        box.addView(stepRow("Dering", AudioManager.STREAM_RING, tc))
+        Prefs.order(this).forEach { box.addView(VolUi.block(this, it, tc)) }
+        Ekstra.slider(this, tc).forEach { box.addView(it) }
 
         val w = VolUi.dp(this, 270)
         val screenW = resources.displayMetrics.widthPixels
