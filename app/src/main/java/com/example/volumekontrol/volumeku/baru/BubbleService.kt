@@ -518,4 +518,58 @@ class BubbleService : Service() {
                 row = LinearLayout(this)
                 wrap.addView(row)
             }
-            val b = Gaya.pill(this, ProfilVolume.nama(this, i), null) { ProfilVolum
+            val b = Gaya.pill(this, ProfilVolume.nama(this, i), null) { ProfilVolume.terapkan(this, i) }
+            b.textSize = 11f
+            b.maxLines = 1
+            b.ellipsize = android.text.TextUtils.TruncateAt.END
+            val plp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            plp.setMargins(VolUi.dp(this, 2), VolUi.dp(this, 2), VolUi.dp(this, 2), VolUi.dp(this, 2))
+            row!!.addView(b, plp)
+        }
+        return wrap
+    }
+
+    private fun togglePanel(blp: WindowManager.LayoutParams, bsize: Int) {
+        if (panel != null) { closePanel(); return }
+        val light = Prefs.int(this, "panel_light", 0) == 1
+        val tc = if (light) 0xFF212121.toInt() else Color.WHITE
+        val pc = Prefs.int(this, "panel_color", 0)
+        val base = if (pc == 0) Prefs.int(this, "bubble", 0xFF2196F3.toInt()) else pc
+        val hsv = FloatArray(3)
+        Color.colorToHSV(base, hsv)
+        if (light) {
+            hsv[1] = hsv[1] * 0.2f
+            hsv[2] = 1f
+        } else {
+            hsv[2] = hsv[2] * 0.35f
+        }
+        val bg = GradientDrawable()
+        bg.cornerRadius = VolUi.dp(this, 20).toFloat()
+        bg.setColor(Color.HSVToColor(0xF0, hsv))
+
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        val pad = VolUi.dp(this, 14)
+        box.setPadding(pad, pad, pad, pad)
+        box.background = bg
+        box.addView(profilRow())
+        box.addView(stepRow("Media", AudioManager.STREAM_MUSIC, tc))
+        box.addView(stepRow("Dering", AudioManager.STREAM_RING, tc))
+        Prefs.order(this).forEach { box.addView(VolUi.block(this, it, tc)) }
+        Ekstra.slider(this, tc).forEach { box.addView(it) }
+        box.addView(dimRow(tc))
+
+        val w = VolUi.dp(this, 270)
+        val screenW = resources.displayMetrics.widthPixels
+        val lp = WindowManager.LayoutParams(
+            w, WindowManager.LayoutParams.WRAP_CONTENT, type(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = minOf(blp.x, screenW - w)
+        lp.y = blp.y + bsize + VolUi.dp(this, 6)
+        wm.addView(box, lp)
+        panel = box
+    }
+}
