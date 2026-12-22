@@ -224,6 +224,38 @@ class MainActivity : Activity() {
         }
         col.addView(card(sus))
 
+        // Tampilan gelembung lanjutan
+        val alphaLabel = tv("Kejelasan saat diam: ${Prefs.int(this, "alpha", 60)}% (100% = tidak memudar)")
+        val alphaBar = SeekBar(this)
+        alphaBar.max = 80
+        alphaBar.progress = Prefs.int(this, "alpha", 60) - 20
+        alphaBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                alphaLabel.text = "Kejelasan saat diam: ${p + 20}% (100% = tidak memudar)"
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                Prefs.setInt(this@MainActivity, "alpha", (s?.progress ?: 40) + 20)
+                restartBubble()
+            }
+        })
+        val bentuk = LinearLayout(this)
+        listOf("Bulat" to 0, "Kotak" to 1).forEach { (t, n) ->
+            val b = Button(this)
+            b.text = t
+            b.setOnClickListener { Prefs.setInt(this, "shape", n); restartBubble() }
+            bentuk.addView(b, LinearLayout.LayoutParams(0, W, 1f))
+        }
+        val snap = Switch(this)
+        snap.text = "Menempel ke tepi layar saat diam"
+        snap.setTextColor(Color.WHITE)
+        snap.isChecked = Prefs.int(this, "snap", 1) == 1
+        snap.setOnCheckedChangeListener { _, on -> Prefs.setInt(this, "snap", if (on) 1 else 0) }
+        col.addView(card(vbox(
+            tv("Bentuk & tampilan gelembung"),
+            bentuk, alphaLabel, alphaBar, snap
+        )))
+
         // Ikon
         val ik = LinearLayout(this)
         listOf("Biru" to "IconBiru", "Merah" to "IconMerah", "Hijau" to "IconHijau").forEach { (t, n) ->
