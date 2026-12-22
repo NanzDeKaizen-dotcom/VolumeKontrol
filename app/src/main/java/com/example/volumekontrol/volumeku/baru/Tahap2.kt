@@ -4,23 +4,37 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
 import android.os.Build
 import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.view.View
 import android.widget.Toast
 
-// Profil volume sekali ketuk
+// Profil volume sekali ketuk (bisa ganti nama, tambah, hapus)
 object ProfilVolume {
-    val nama = listOf("Rapat", "Tidur", "Game", "Musik")
+    const val MAKS = 8
+    private val namaAwal = listOf("Rapat", "Tidur", "Game", "Musik")
     // media%, dering%, alarm%, mode (0 senyap, 1 getar, 2 normal)
     private val awal = listOf("0,0,50,1", "0,0,80,0", "80,100,50,2", "70,100,50,2")
 
     private fun am(c: Context) = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+    fun jumlah(c: Context) = Prefs.int(c, "prof_n", 4).coerceIn(1, MAKS)
+
+    fun nama(c: Context, i: Int) = Prefs.str(c, "pn$i", namaAwal.getOrElse(i) { "Profil ${i + 1}" })
+
+    fun ubahNama(c: Context, i: Int, n: String) {
+        if (n.isNotBlank()) Prefs.setStr(c, "pn$i", n.trim().take(12))
+    }
+
+    private fun nilai(c: Context, i: Int) = Prefs.str(c, "prof$i", awal.getOrElse(i) { "50,50,50,2" })
+
     private fun baca(c: Context, i: Int): IntArray {
-        val l = Prefs.str(c, "prof$i", awal[i]).split(",").map { it.trim().toIntOrNull() ?: 0 }
-        return if (l.size == 4) l.toIntArray() else awal[i].split(",").map { it.toInt() }.toIntArray()
+        val l = nilai(c, i).split(",").map { it.trim().toIntOrNull() ?: 0 }
+        return if (l.size == 4) l.toIntArray() else intArrayOf(50, 50, 50, 2)
     }
 
     private fun persen(a: AudioManager, s: Int) =
@@ -37,6 +51,29 @@ object ProfilVolume {
             c, "prof$i",
             "${persen(a, AudioManager.STREAM_MUSIC)},${persen(a, AudioManager.STREAM_RING)},${persen(a, AudioManager.STREAM_ALARM)},$mode"
         )
+    }
+
+    fun tambah(c: Context): Boolean {
+        val n = jumlah(c)
+        if (n >= MAKS) return false
+        Prefs.setStr(c, "pn$n", "Profil ${n + 1}")
+        Prefs.setInt(c, "prof_n", n + 1)
+        simpan(c, n)
+        return true
+    }
+
+    fun hapus(c: Context, i: Int) {
+        val n = jumlah(c)
+        if (n <= 1) return
+        for (j in i until n - 1) {
+            Prefs.setStr(c, "pn$j", nama(c, j + 1))
+            Prefs.setStr(c, "prof$j", nilai(c, j + 1))
+        }
+        Prefs.setInt(c, "prof_n", n - 1)
+        listOf("auto_on", "auto_off").forEach { k ->
+            val v = Prefs.int(c, k, -1)
+            if (v == i) Prefs.setInt(c, k, -1) else if (v > i) Prefs.setInt(c, k, v - 1)
+        }
     }
 
     private fun setVol(a: AudioManager, s: Int, pct: Int) {
@@ -61,7 +98,7 @@ object ProfilVolume {
             setVol(a, AudioManager.STREAM_ALARM, p[2])
             if (p[3] == 2) setVol(a, AudioManager.STREAM_RING, p[1])
             else a.ringerMode = if (p[3] == 0) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_VIBRATE
-            Toast.makeText(c, "Profil ${nama[i]} dipakai", Toast.LENGTH_SHORT).show()
+            Toast.makeText(c, "Profil ${nama(c, i)} dipakai", Toast.LENGTH_SHORT).show()
         } catch (e: SecurityException) {
             Toast.makeText(c, "Izinkan akses Jangan Ganggu dulu", Toast.LENGTH_LONG).show()
             c.startActivity(
@@ -69,6 +106,64 @@ object ProfilVolume {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (e: Exception) {}
+    }
+}
+
+// Slider tambahan (panggilan, notifikasi) yang bisa dihidupkan di pengaturan
+object Ekstra {
+    fun slider(c: Context, tc: Int): List<View> {
+        val l = ArrayList<View>()
+        if (Prefs.int(c, "show_call", 0) == 1)
+            l.add(VolUi.slider(c, "Volume Panggilan", AudioManager.STREAM_VOICE_CALL, tc))
+        if (Prefs.int(c, "show_notif", 0) == 1)
+            l.add(VolUi.slider(c, "Volume Notifikasi", AudioManager.STREAM_NOTIFICATION, tc))
+        return l
+    }
+}
+
+// Bass & equalizer (eksperimen, hasil tergantung HP)
+object Efek {
+    private var bass: BassBoost? = null
+    private var eq: Equalizer? = null
+
+    fun hentikan() {
+        try { bass?.release() } catch (e: Exception) {}
+        try { eq?.release() } catch (e: Exception) {}
+        bass = null
+        eq = null
+    }
+
+    fun terapkan(c: Context) {
+        hentikan()
+        if (Prefs.int(c, "efek_on", 0) != 1) return
+        try {
+            val b = BassBoost(0, 0)
+            b.setStrength(Prefs.int(c, "bass", 0).coerceIn(0, 1000).toShort())
+            b.setEnabled(true)
+            bass = b
+        } catch (e: Exception) {}
+        try {
+            val q = Equalizer(0, 0)
+            val n = q.numberOfPresets.toInt()
+            Prefs.setStr(c, "eq_names", (0 until n).joinToString("|") { q.getPresetName(it.toShort()) })
+            val p = Prefs.int(c, "eq_preset", -1)
+            if (p in 0 until n) q.usePreset(p.toShort())
+            q.setEnabled(true)
+            eq = q
+        } catch (e: Exception) {}
+    }
+
+    fun namaPreset(c: Context): List<String> {
+        try {
+            val q = Equalizer(0, 0)
+            val n = q.numberOfPresets.toInt()
+            val l = (0 until n).map { q.getPresetName(it.toShort()) }
+            q.release()
+            Prefs.setStr(c, "eq_names", l.joinToString("|"))
+            return l
+        } catch (e: Exception) {}
+        val s = Prefs.str(c, "eq_names", "")
+        return if (s.isEmpty()) emptyList() else s.split("|")
     }
 }
 
