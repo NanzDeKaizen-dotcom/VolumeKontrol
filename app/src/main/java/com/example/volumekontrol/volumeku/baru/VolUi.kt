@@ -104,9 +104,7 @@ object VolUi {
         val am = audio(c)
         val row = LinearLayout(c)
         fun btn(t: String, mode: Int) {
-            val b = Button(c)
-            b.text = t
-            b.setOnClickListener {
+            val b = Gaya.pill(c, t, null) {
                 try {
                     am.ringerMode = mode
                     if (mode == AudioManager.RINGER_MODE_NORMAL) {
@@ -117,7 +115,9 @@ object VolUi {
                     gagal(c, e)
                 }
             }
-            row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            lp.setMargins(dp(c, 3), dp(c, 4), dp(c, 3), dp(c, 4))
+            row.addView(b, lp)
         }
         btn("Senyap", AudioManager.RINGER_MODE_SILENT)
         btn("Getar", AudioManager.RINGER_MODE_VIBRATE)
