@@ -256,6 +256,38 @@ class MainActivity : Activity() {
             bentuk, alphaLabel, alphaBar, snap
         )))
 
+        // Profil volume
+        val profilBox = LinearLayout(this)
+        profilBox.orientation = LinearLayout.VERTICAL
+        profilBox.addView(tv("Profil volume (sekali ketuk)"))
+        profilBox.addView(tv("Atur volume dulu sesuai mau, lalu tekan Simpan di profil itu.", 12f))
+        ProfilVolume.nama.forEachIndexed { i, n ->
+            val row = LinearLayout(this)
+            row.gravity = android.view.Gravity.CENTER_VERTICAL
+            row.addView(tv(n), LinearLayout.LayoutParams(0, W, 1f))
+            val pakai = Button(this)
+            pakai.text = "Pakai"
+            pakai.setOnClickListener { ProfilVolume.terapkan(this, i); buildUi() }
+            val simpan = Button(this)
+            simpan.text = "Simpan"
+            simpan.setOnClickListener {
+                ProfilVolume.simpan(this, i)
+                Toast.makeText(this, "Profil $n disimpan", Toast.LENGTH_SHORT).show()
+            }
+            row.addView(pakai)
+            row.addView(simpan)
+            profilBox.addView(row)
+        }
+        col.addView(card(profilBox))
+
+        // Jalan otomatis saat HP menyala
+        val boot = Switch(this)
+        boot.text = "Nyalakan gelembung otomatis saat HP menyala"
+        boot.setTextColor(Color.WHITE)
+        boot.isChecked = Prefs.int(this, "boot", 1) == 1
+        boot.setOnCheckedChangeListener { _, on -> Prefs.setInt(this, "boot", if (on) 1 else 0) }
+        col.addView(card(vbox(boot, tv("Di Oppo, izinkan juga 'Mulai otomatis' untuk aplikasi ini di pengaturan HP.", 12f))))
+
         // Ikon
         val ik = LinearLayout(this)
         listOf("Biru" to "IconBiru", "Merah" to "IconMerah", "Hijau" to "IconHijau").forEach { (t, n) ->
