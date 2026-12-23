@@ -16,6 +16,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.*
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -28,10 +30,12 @@ class BubbleView(c: Context, private val col: Int, private val shape: Int) : Vie
     var mode = 2        // 0 senyap, 1 getar, 2 normal
     var aktif = false   // musik sedang diputar
     var pulse = 0f
+    var muncul = 1f      // animasi muncul (0 -> 1)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(cv: Canvas) {
         cv.scale(width / 108f, width / 108f)
+        if (muncul != 1f) cv.scale(muncul, muncul, 54f, 54f)
         val d = if (aktif) 7f * (1f - pulse) else 0f
         p.style = Paint.Style.FILL
         p.color = col
@@ -485,13 +489,32 @@ class BubbleService : Service() {
         wm.addView(v, lp)
         bubble = v
         bv = v
+        v.muncul = 0f
+        val ma = ValueAnimator.ofFloat(0f, 1f)
+        ma.duration = 450
+        ma.interpolator = OvershootInterpolator(1.2f)
+        ma.addUpdateListener {
+            v.muncul = it.animatedValue as Float
+            v.invalidate()
+        }
+        ma.start()
         handler.post(tick)
         jadwalkanRedup()
     }
 
-    private fun closePanel() {
-        try { panel?.let { wm.removeView(it) } } catch (e: Exception) {}
+    private fun closePanel(animasi: Boolean = true) {
+        val p = panel ?: return
         panel = null
+        val kotak = (p as? FrameLayout)?.getChildAt(0)
+        if (animasi && kotak != null) {
+            kotak.animate().alpha(0f).scaleX(kotak.scaleX * 0.85f).scaleY(kotak.scaleY * 0.85f)
+                .setDuration(130)
+                .withEndAction {
+                    try { wm.removeView(p) } catch (e: Exception) {}
+                }.start()
+        } else {
+            try { wm.removeView(p) } catch (e: Exception) {}
+        }
     }
 
     // Baris tombol − dan + untuk satu jenis volume
@@ -551,8 +574,8 @@ class BubbleService : Service() {
         row.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         fun ubah(selisih: Int) {
             Prefs.setInt(this, "panel_skala", (skala + selisih).coerceIn(50, 130))
-            closePanel()
-            togglePanel(blp, bsize)
+            closePanel(false)
+            togglePanel(blp, bsize, false)
         }
         val kecil = Gaya.pill(this, "−", null) { ubah(-10) }
         val besar = Gaya.pill(this, "+", null) { ubah(10) }
@@ -565,7 +588,7 @@ class BubbleService : Service() {
         return row
     }
 
-    private fun togglePanel(blp: WindowManager.LayoutParams, bsize: Int) {
+    private fun togglePanel(blp: WindowManager.LayoutParams, bsize: Int, animasi: Boolean = true) {
         if (panel != null) { closePanel(); return }
         val light = Prefs.int(this, "panel_light", 0) == 1
         val tc = if (light) 0xFF212121.toInt() else Color.WHITE
@@ -630,7 +653,28 @@ class BubbleService : Service() {
         lp.x = maxOf(0, minOf(blp.x, screenW - ww))
         lp.y = blp.y + bsize + VolUi.dp(this, 6)
         if (lp.y + hh > screenH) lp.y = maxOf(0, blp.y - hh - VolUi.dp(this, 6))
+        if (animasi) {
+            val s0 = skala * 0.7f
+            box.scaleX = s0
+            box.scaleY = s0
+            box.translationX = w * (skala - s0) / 2f
+            box.translationY = h * (skala - s0) / 2f
+            box.alpha = 0f
+            for (i in 0 until box.childCount) {
+                val anak = box.getChildAt(i)
+                anak.alpha = 0f
+                anak.translationY = VolUi.dp(this, 10).toFloat()
+            }
+        }
         wm.addView(akar, lp)
         panel = akar
+        if (animasi) {
+            box.animate().scaleX(skala).scaleY(skala).translationX(0f).translationY(0f).alpha(1f)
+                .setDuration(240).setInterpolator(DecelerateInterpolator(1.6f)).start()
+            for (i in 0 until box.childCount) {
+                box.getChildAt(i).animate().alpha(1f).translationY(0f)
+                    .setStartDelay(70L + i * 35L).setDuration(220).start()
+            }
+        }
     }
 }
