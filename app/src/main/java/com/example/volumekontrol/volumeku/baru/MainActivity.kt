@@ -51,6 +51,17 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
         }
         buildUi()
+        if (b == null) tampilSplash()
+    }
+
+    private fun tampilSplash() {
+        val sp = SplashView(this) { v ->
+            v.animate().alpha(0f).setDuration(300).withEndAction {
+                (v.parent as? ViewGroup)?.removeView(v)
+            }.start()
+        }
+        addContentView(sp, ViewGroup.LayoutParams(M, M))
+        sp.mulai()
     }
 
     private fun aksen() = Prefs.int(this, "bubble", 0xFF2196F3.toInt())
