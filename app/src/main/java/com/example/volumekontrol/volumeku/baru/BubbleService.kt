@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.*
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -86,6 +87,7 @@ class BubbleService : Service() {
     private var lastTap = 0L
     private var audioCb: AudioDeviceCallback? = null
     private var mulai = 0L
+    private var tutupOutside = 0L
     private var bv: BubbleView? = null
     private var anim: ValueAnimator? = null
     private var dimView: View? = null
@@ -374,6 +376,14 @@ class BubbleService : Service() {
 
     private fun ketukan(lp: WindowManager.LayoutParams, size: Int) {
         val now = SystemClock.elapsedRealtime()
+        // panel baru saja tertutup karena ketukan di luar (termasuk di gelembung ini): jangan buka lagi
+        if (now - tutupOutside < 600) return
+        // panel terbuka: ketuk gelembung langsung menutup, tanpa tunggu
+        if (panel != null) {
+            closePanel()
+            lastTap = 0
+            return
+        }
         if (now - lastTap < 300) {
             pendingSingle?.let { handler.removeCallbacks(it) }
             pendingSingle = null
@@ -529,6 +539,32 @@ class BubbleService : Service() {
         return wrap
     }
 
+    // Kecilkan / besarkan ukuran panel saat dipakai
+    private fun ukuranRow(blp: WindowManager.LayoutParams, bsize: Int, tc: Int): View {
+        val row = LinearLayout(this)
+        row.gravity = Gravity.CENTER_VERTICAL
+        val skala = Prefs.int(this, "panel_skala", 85).coerceIn(50, 130)
+        val t = TextView(this)
+        t.setTextColor(tc)
+        t.textSize = 12f
+        t.text = "Ukuran panel $skala%"
+        row.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        fun ubah(selisih: Int) {
+            Prefs.setInt(this, "panel_skala", (skala + selisih).coerceIn(50, 130))
+            closePanel()
+            togglePanel(blp, bsize)
+        }
+        val kecil = Gaya.pill(this, "−", null) { ubah(-10) }
+        val besar = Gaya.pill(this, "+", null) { ubah(10) }
+        val lp1 = LinearLayout.LayoutParams(VolUi.dp(this, 46), ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp1.setMargins(VolUi.dp(this, 3), 0, VolUi.dp(this, 3), VolUi.dp(this, 4))
+        val lp2 = LinearLayout.LayoutParams(VolUi.dp(this, 46), ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp2.setMargins(VolUi.dp(this, 3), 0, VolUi.dp(this, 3), VolUi.dp(this, 4))
+        row.addView(kecil, lp1)
+        row.addView(besar, lp2)
+        return row
+    }
+
     private fun togglePanel(blp: WindowManager.LayoutParams, bsize: Int) {
         if (panel != null) { closePanel(); return }
         val light = Prefs.int(this, "panel_light", 0) == 1
@@ -552,6 +588,7 @@ class BubbleService : Service() {
         val pad = VolUi.dp(this, 14)
         box.setPadding(pad, pad, pad, pad)
         box.background = bg
+        box.addView(ukuranRow(blp, bsize, tc))
         box.addView(profilRow())
         box.addView(stepRow("Media", AudioManager.STREAM_MUSIC, tc))
         box.addView(stepRow("Dering", AudioManager.STREAM_RING, tc))
@@ -559,17 +596,41 @@ class BubbleService : Service() {
         Ekstra.slider(this, tc).forEach { box.addView(it) }
         box.addView(dimRow(tc))
 
+        val skala = Prefs.int(this, "panel_skala", 85).coerceIn(50, 130) / 100f
         val w = VolUi.dp(this, 270)
+        box.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val h = box.measuredHeight
+        box.pivotX = 0f
+        box.pivotY = 0f
+        box.scaleX = skala
+        box.scaleY = skala
+        val akar = FrameLayout(this)
+        akar.addView(box, FrameLayout.LayoutParams(w, h))
+        // ketuk di luar panel = tutup
+        akar.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_OUTSIDE) {
+                tutupOutside = SystemClock.elapsedRealtime()
+                closePanel()
+                true
+            } else false
+        }
+        val ww = (w * skala).toInt()
+        val hh = (h * skala).toInt()
         val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
         val lp = WindowManager.LayoutParams(
-            w, WindowManager.LayoutParams.WRAP_CONTENT, type(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            ww, hh, type(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = minOf(blp.x, screenW - w)
+        lp.x = maxOf(0, minOf(blp.x, screenW - ww))
         lp.y = blp.y + bsize + VolUi.dp(this, 6)
-        wm.addView(box, lp)
-        panel = box
+        if (lp.y + hh > screenH) lp.y = maxOf(0, blp.y - hh - VolUi.dp(this, 6))
+        wm.addView(akar, lp)
+        panel = akar
     }
 }
