@@ -10,7 +10,12 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -33,6 +38,21 @@ class MainActivity : Activity() {
     private var resetScroll = false
     private var halaman = 0
     private lateinit var col: LinearLayout
+
+    // ---- fitur sinyal ----
+    private val pemantau by lazy { PemantauSinyal(this) }
+    private val handler = Handler(Looper.getMainLooper())
+    private var tvSel: TextView? = null
+    private var tvSelInfo: TextView? = null
+    private var batangSel: BatangSinyal? = null
+    private var tvWifi: TextView? = null
+    private var tvWifiInfo: TextView? = null
+    private var batangWifi: BatangSinyal? = null
+    private var meter: MeterSinyal? = null
+    private var tvPemburu: TextView? = null
+    private var pemburuOn = false
+    private var sumberWifi = false
+    private var tone: ToneGenerator? = null
     private val abu = 0xFFA0A8B0.toInt()
 
     private val bubbleColors = intArrayOf(
@@ -55,6 +75,16 @@ class MainActivity : Activity() {
         }
         buildUi()
         if (b == null) tampilSplash()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        hentikanSinyal()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (halaman == 4) mulaiSinyal()
     }
 
     private fun tampilSplash() {
@@ -216,6 +246,7 @@ class MainActivity : Activity() {
     }
 
     private fun pilihHalaman(n: Int) {
+        if (halaman == 4 && n != 4) hentikanSinyal()
         halaman = n
         resetScroll = true
         buildUi()
@@ -544,6 +575,239 @@ class MainActivity : Activity() {
         )))
     }
 
+    // ================= HALAMAN 5: SINYAL =================
+    private fun labelLevel(l: Int) = when (l) {
+        0 -> "Sangat lemah"
+        1 -> "Lemah"
+        2 -> "Cukup"
+        3 -> "Bagus"
+        else -> "Sangat bagus"
+    }
+
+    private fun warnaLevel(l: Int) = when (l) {
+        0, 1 -> 0xFFF44336.toInt()
+        2 -> 0xFFFFC107.toInt()
+        else -> 0xFF4CAF50.toInt()
+    }
+
+    private fun skorSumber(): Float? {
+        return if (sumberWifi) {
+            val w = pemantau.wifi() ?: return null
+            ((w.rssi + 90) / 60f).coerceIn(0f, 1f)
+        } else {
+            val dbm = pemantau.dbmSeluler ?: return null
+            ((dbm + 120) / 70f).coerceIn(0f, 1f)
+        }
+    }
+
+    private val refresh = object : Runnable {
+        override fun run() {
+            perbarui()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun perbarui() {
+        val dbm = pemantau.dbmSeluler
+        val lv = pemantau.levelSeluler
+        tvSel?.text = if (dbm != null) "$dbm dBm" else "—"
+        val jenis = pemantau.jenisJaringan()
+        val oper = pemantau.operatorNama
+        tvSelInfo?.text = if (dbm != null) {
+            labelLevel(lv) + (if (jenis.isNotEmpty()) " · $jenis" else "") + (if (oper.isNotEmpty()) " · $oper" else "")
+        } else "Mengukur… (pastikan ada kartu SIM dan bukan mode pesawat)"
+        batangSel?.level = lv
+        batangSel?.warna = warnaLevel(lv)
+        batangSel?.invalidate()
+
+        val w = pemantau.wifi()
+        tvWifi?.text = if (w != null) "${w.rssi} dBm" else "—"
+        tvWifiInfo?.text = if (w != null) "${labelLevel(w.level)} · ${w.frekuensi} MHz · ${w.kecepatan} Mbps" else "Tidak tersambung ke WiFi"
+        batangWifi?.level = w?.level ?: 0
+        batangWifi?.warna = warnaLevel(w?.level ?: 0)
+        batangWifi?.invalidate()
+
+        if (!pemburuOn) {
+            meter?.skor = skorSumber() ?: 0f
+            meter?.invalidate()
+        }
+    }
+
+    private val bip = object : Runnable {
+        override fun run() {
+            if (!pemburuOn) return
+            val skor = skorSumber()
+            meter?.skor = skor ?: 0f
+            meter?.invalidate()
+            val jeda: Long
+            if (skor == null) {
+                tvPemburu?.text = "Sinyal belum terbaca…"
+                jeda = 1500L
+            } else {
+                val dbm = if (sumberWifi) pemantau.wifi()?.rssi else pemantau.dbmSeluler
+                tvPemburu?.text = "Kekuatan ${dbm ?: "—"} dBm · bip tiap ${(1500 - skor * 1350).toInt().coerceIn(120, 1500)} ms"
+                try { tone?.startTone(ToneGenerator.TONE_DTMF_8, 60) } catch (e: Exception) {}
+                jeda = (1500 - skor * 1350).toLong().coerceIn(120L, 1500L)
+            }
+            handler.postDelayed(this, jeda)
+        }
+    }
+
+    private fun mulaiSinyal() {
+        pemantau.mulai()
+        handler.removeCallbacks(refresh)
+        handler.post(refresh)
+    }
+
+    private fun mulaiPemburu() {
+        try { tone = ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (e: Exception) { tone = null }
+        pemburuOn = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        handler.removeCallbacks(bip)
+        handler.post(bip)
+    }
+
+    private fun hentikanPemburu() {
+        pemburuOn = false
+        handler.removeCallbacks(bip)
+        try { tone?.release() } catch (e: Exception) {}
+        tone = null
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun hentikanSinyal() {
+        handler.removeCallbacks(refresh)
+        hentikanPemburu()
+        pemantau.berhenti()
+    }
+
+    private fun catatTitik() {
+        val sel = pemantau.dbmSeluler
+        val w = pemantau.wifi()
+        if (sel == null && w == null) {
+            Toast.makeText(this, "Belum ada sinyal yang terbaca", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val et = EditText(this)
+        et.hint = "Nama titik, mis. Teras"
+        AlertDialog.Builder(this)
+            .setTitle("Catat titik ini")
+            .setMessage("Seluler: ${sel ?: "—"} dBm  ·  WiFi: ${w?.rssi ?: "—"} dBm")
+            .setView(et)
+            .setPositiveButton("Simpan") { _, _ ->
+                CatatanSinyal.tambah(this, et.text.toString(), sel, w?.rssi)
+                buildUi()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun halamanSinyal() {
+        val ak = aksen()
+        kepala("Cari sinyal terbaik", "Sinyal")
+
+        // sinyal seluler
+        val a1 = tv("—", 32f, Color.WHITE, true)
+        val a2 = tv("Mengukur…", 13f, abu)
+        val a3 = BatangSinyal(this)
+        tvSel = a1
+        tvSelInfo = a2
+        batangSel = a3
+        val barisSel = LinearLayout(this)
+        barisSel.gravity = Gravity.CENTER_VERTICAL
+        barisSel.addView(vbox(a1, a2), LinearLayout.LayoutParams(0, W, 1f))
+        barisSel.addView(a3, LinearLayout.LayoutParams(d(56), d(44)))
+        masuk(card(vbox(tv("Sinyal seluler", 16f, Color.WHITE, true), barisSel)))
+
+        // sinyal WiFi
+        val b1 = tv("—", 32f, Color.WHITE, true)
+        val b2 = tv("Mengukur…", 13f, abu)
+        val b3 = BatangSinyal(this)
+        tvWifi = b1
+        tvWifiInfo = b2
+        batangWifi = b3
+        val barisWifi = LinearLayout(this)
+        barisWifi.gravity = Gravity.CENTER_VERTICAL
+        barisWifi.addView(vbox(b1, b2), LinearLayout.LayoutParams(0, W, 1f))
+        barisWifi.addView(b3, LinearLayout.LayoutParams(d(56), d(44)))
+        masuk(card(vbox(tv("Sinyal WiFi", 16f, Color.WHITE, true), barisWifi)))
+
+        // pemburu sinyal
+        val m = MeterSinyal(this)
+        meter = m
+        val info = tv(
+            if (pemburuOn) "Berburu… jalan pelan-pelan, makin cepat bip makin kuat." else "Tekan Mulai, lalu jalan pelan-pelan. Makin cepat bip, makin kuat sinyalnya.",
+            12f, abu
+        )
+        tvPemburu = info
+        val sumber = LinearLayout(this)
+        listOf("Seluler" to false, "WiFi" to true).forEach { (t, v) ->
+            val b = Gaya.pill(this, t, if (sumberWifi == v) ak else null) {
+                sumberWifi = v
+                buildUi()
+            }
+            val lp = LinearLayout.LayoutParams(0, W, 1f)
+            lp.setMargins(d(3), d(8), d(3), d(4))
+            sumber.addView(b, lp)
+        }
+        val mulaiBtn = Gaya.pill(this, if (pemburuOn) "Berhenti" else "Mulai berburu sinyal", ak) {
+            if (pemburuOn) hentikanPemburu() else mulaiPemburu()
+            buildUi()
+        }
+        val mLp = LinearLayout.LayoutParams(M, d(18))
+        mLp.setMargins(0, d(10), 0, d(6))
+        val bLp = LinearLayout.LayoutParams(M, W)
+        bLp.setMargins(d(3), d(8), d(3), d(2))
+        val pemburu = LinearLayout(this)
+        pemburu.orientation = LinearLayout.VERTICAL
+        pemburu.addView(tv("Pemburu sinyal", 16f, Color.WHITE, true))
+        pemburu.addView(sumber)
+        pemburu.addView(m, mLp)
+        pemburu.addView(info)
+        pemburu.addView(mulaiBtn, bLp)
+        masuk(card(pemburu))
+
+        // catatan titik sinyal
+        val semua = CatatanSinyal.baca(this)
+        val catatan = LinearLayout(this)
+        catatan.orientation = LinearLayout.VERTICAL
+        catatan.addView(tv("Titik sinyal terbaik", 16f, Color.WHITE, true))
+        catatan.addView(tv("Catat sinyal di tiap tempat, lalu lihat tempat mana yang paling kuat.", 12f, abu))
+        val urut = semua.withIndex().sortedByDescending { it.value.sel ?: -200 }
+        val fmt = SimpleDateFormat("d MMM HH:mm", Locale("id", "ID"))
+        urut.forEachIndexed { n, iv ->
+            val t = iv.value
+            val baris = LinearLayout(this)
+            baris.gravity = Gravity.CENTER_VERTICAL
+            baris.setPadding(0, d(10), 0, 0)
+            val judulT = (if (n == 0 && t.sel != null) "★ " else "") + t.nama
+            val kol = vbox(
+                tv(judulT, 15f, if (n == 0 && t.sel != null) 0xFFFFC107.toInt() else Color.WHITE, true),
+                tv("Seluler ${t.sel ?: "—"} dBm · WiFi ${t.wifi ?: "—"} dBm · ${fmt.format(Date(t.waktu))}", 12f, abu)
+            )
+            baris.addView(kol, LinearLayout.LayoutParams(0, W, 1f))
+            baris.addView(Gaya.pill(this, "Hapus", null) {
+                CatatanSinyal.hapus(this, iv.index)
+                buildUi()
+            })
+            catatan.addView(baris)
+        }
+        val tambahLp = LinearLayout.LayoutParams(M, W)
+        tambahLp.topMargin = d(14)
+        catatan.addView(Gaya.pill(this, "+ Catat titik ini", ak) { catatTitik() }, tambahLp)
+        if (semua.isNotEmpty()) {
+            val hapusLp = LinearLayout.LayoutParams(M, W)
+            hapusLp.topMargin = d(6)
+            catatan.addView(Gaya.pill(this, "Hapus semua catatan", null) {
+                CatatanSinyal.hapusSemua(this)
+                buildUi()
+            }, hapusLp)
+        }
+        masuk(card(catatan))
+
+        mulaiSinyal()
+    }
+
     private fun buildUi() {
         if (resetScroll) {
             scrollSimpan = 0
@@ -581,6 +845,7 @@ class MainActivity : Activity() {
             1 -> halamanProfil()
             2 -> halamanLetak()
             3 -> halamanTema()
+            4 -> halamanSinyal()
             else -> halamanLainnya()
         }
 
@@ -596,7 +861,7 @@ class MainActivity : Activity() {
         nav.setPadding(d(5), d(5), d(5), d(5))
         fun tab(t: String, n: Int) {
             val b = Gaya.pill(this, t, if (halaman == n) ak else null) { pilihHalaman(n) }
-            b.textSize = 11f
+            b.textSize = 10f
             b.maxLines = 1
             b.setPadding(d(2), d(10), d(2), d(10))
             val lp = LinearLayout.LayoutParams(0, W, 1f)
@@ -607,7 +872,8 @@ class MainActivity : Activity() {
         tab("Profil", 1)
         tab("Letak", 2)
         tab("Tema", 3)
-        tab("Lainnya", 4)
+        tab("Sinyal", 4)
+        tab("Lain", 5)
         val navLp = FrameLayout.LayoutParams(M, W, Gravity.BOTTOM)
         navLp.setMargins(d(12), 0, d(12), d(16))
         root.addView(nav, navLp)
