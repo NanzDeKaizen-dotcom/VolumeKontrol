@@ -25,57 +25,168 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.abs
+import kotlin.math.cos
 
+// Ikon gelembung: karakter bulat berheadset. Bergoyang, melompat, dan not beterbangan saat musik diputar.
 class BubbleView(c: Context, private val col: Int, private val shape: Int) : View(c) {
     var mode = 2        // 0 senyap, 1 getar, 2 normal
     var aktif = false   // musik sedang diputar
     var pulse = 0f
-    var muncul = 1f      // animasi muncul (0 -> 1)
+    var muncul = 1f     // animasi muncul (0 -> 1)
+
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ink = 0xFF1B1442.toInt()
+    private val badan = 0xFFB8A99A.toInt()
+    private val kulit = 0xFFA87F74.toInt()
+    private val mulutWarna = 0xFF5E3541.toInt()
+    private val dua = 6.2831855f
+
+    private val band = Path()
+    private val mata = Path()
+    private val mulut = Path()
+
+    init {
+        band.moveTo(92f, 190f)
+        band.cubicTo(85f, 40f, 315f, 40f, 308f, 190f)
+        mata.moveTo(143f, 186f); mata.rQuadTo(17f, -22f, 34f, 0f)
+        mata.moveTo(223f, 186f); mata.rQuadTo(17f, -22f, 34f, 0f)
+        mulut.moveTo(170f, 222f)
+        mulut.quadTo(200f, 230f, 230f, 222f)
+        mulut.quadTo(226f, 262f, 200f, 262f)
+        mulut.quadTo(174f, 262f, 170f, 222f)
+        mulut.close()
+    }
+
+    private fun isi(warna: Int, alpha: Int = 255) {
+        p.style = Paint.Style.FILL
+        p.color = warna
+        p.alpha = alpha
+    }
+
+    private fun garis(warna: Int, lebar: Float, alpha: Int = 255) {
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = lebar
+        p.strokeJoin = Paint.Join.ROUND
+        p.strokeCap = Paint.Cap.ROUND
+        p.color = warna
+        p.alpha = alpha
+    }
+
+    private fun lonjong(cv: Canvas, r: RectF, warna: Int) {
+        isi(warna)
+        cv.drawOval(r, p)
+        garis(ink, 6f)
+        cv.drawOval(r, p)
+    }
+
+    private fun gambarNot(cv: Canvas, t: Float, x: Float, y: Float, warna: Int, tunda: Float, ganda: Boolean) {
+        val u = (((t - tunda) % 2.4f) + 2.4f) % 2.4f / 2.4f
+        val a = if (u < 0.2f) u / 0.2f else 1f - (u - 0.2f) / 0.8f
+        val al = (255 * a).toInt().coerceIn(0, 255)
+        cv.save()
+        cv.translate(x + 14f * u, y + 30f - 120f * u)
+        isi(warna, al)
+        cv.drawOval(RectF(-13f, -9f, 13f, 9f), p)
+        garis(warna, 5f, al)
+        cv.drawLine(11f, -4f, 11f, -46f, p)
+        if (ganda) {
+            isi(warna, al)
+            cv.drawOval(RectF(17f, -3f, 43f, 15f), p)
+            garis(warna, 5f, al)
+            cv.drawLine(41f, 2f, 41f, -40f, p)
+            garis(warna, 8f, al)
+            cv.drawLine(11f, -46f, 41f, -40f, p)
+        } else {
+            val f = Path()
+            f.moveTo(11f, -46f)
+            f.quadTo(32f, -40f, 28f, -20f)
+            garis(warna, 5f, al)
+            cv.drawPath(f, p)
+        }
+        cv.restore()
+    }
 
     override fun onDraw(cv: Canvas) {
-        cv.scale(width / 108f, width / 108f)
-        if (muncul != 1f) cv.scale(muncul, muncul, 54f, 54f)
-        val d = if (aktif) 7f * (1f - pulse) else 0f
-        p.style = Paint.Style.FILL
-        p.color = col
-        if (shape == 1) cv.drawRoundRect(RectF(2f + d, 2f + d, 106f - d, 106f - d), 28f, 28f, p)
-        else cv.drawCircle(54f, 54f, 52f - d, p)
-        if (aktif) {
-            p.style = Paint.Style.STROKE
-            p.strokeWidth = 4f
-            p.color = Color.WHITE
-            p.alpha = (pulse * 150).toInt()
-            if (shape == 1) cv.drawRoundRect(RectF(3f, 3f, 105f, 105f), 28f, 28f, p)
-            else cv.drawCircle(54f, 54f, 51f, p)
+        val s = width / 340f
+        cv.scale(s, s)
+        cv.translate(-30f, -20f)
+        if (muncul != 1f) cv.scale(muncul, muncul, 200f, 190f)
+
+        val t = if (aktif) (SystemClock.uptimeMillis() % 2400L) / 1000f else 0f
+        val g06 = if (aktif) 0.5f - 0.5f * cos(dua * t / 0.6f) else 0f
+        val sway = if (aktif) -7f * cos(dua * t / 1.2f) else 0f
+        if (aktif) postInvalidateOnAnimation()
+
+        // bayangan
+        cv.save()
+        cv.scale(1f - 0.15f * g06, 1f, 200f, 335f)
+        isi(0x66000000)
+        cv.drawOval(RectF(90f, 323f, 310f, 347f), p)
+        cv.restore()
+
+        // kaki
+        lonjong(cv, RectF(125f, 305f, 185f, 335f), kulit)
+        cv.save()
+        cv.rotate(-16f * g06, 250f, 320f)
+        lonjong(cv, RectF(215f, 305f, 275f, 335f), kulit)
+        cv.restore()
+
+        // badan + headset
+        cv.save()
+        cv.rotate(sway, 200f, 320f)
+        cv.translate(0f, -14f * g06)
+        isi(badan)
+        cv.drawCircle(200f, 200f, 110f, p)
+        garis(ink, 6f)
+        cv.drawCircle(200f, 200f, 110f, p)
+        garis(col, 18f)
+        cv.drawPath(band, p)
+        val kiri = RectF(68f, 160f, 112f, 246f)
+        val kanan = RectF(288f, 160f, 332f, 246f)
+        isi(col)
+        cv.drawRoundRect(kiri, 20f, 20f, p)
+        cv.drawRoundRect(kanan, 20f, 20f, p)
+        garis(ink, 6f)
+        cv.drawRoundRect(kiri, 20f, 20f, p)
+        cv.drawRoundRect(kanan, 20f, 20f, p)
+        garis(ink, 6f)
+        cv.drawPath(mata, p)
+        if (mode == 0) {
+            garis(ink, 6f)
+            cv.drawLine(175f, 236f, 225f, 236f, p)
+        } else {
+            isi(mulutWarna)
+            cv.drawPath(mulut, p)
+            garis(ink, 6f)
+            cv.drawPath(mulut, p)
         }
-        p.style = Paint.Style.FILL
-        p.color = Color.WHITE
-        val sp = Path()
-        sp.moveTo(30f, 46f); sp.lineTo(42f, 46f); sp.lineTo(56f, 34f)
-        sp.lineTo(56f, 74f); sp.lineTo(42f, 62f); sp.lineTo(30f, 62f); sp.close()
-        cv.drawPath(sp, p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 5f
-        p.strokeCap = Paint.Cap.ROUND
-        p.strokeJoin = Paint.Join.ROUND
-        when (mode) {
-            0 -> {
-                cv.drawLine(64f, 44f, 84f, 64f, p)
-                cv.drawLine(84f, 44f, 64f, 64f, p)
-            }
-            1 -> {
-                val z1 = Path()
-                z1.moveTo(64f, 40f); z1.lineTo(70f, 47f); z1.lineTo(64f, 54f); z1.lineTo(70f, 61f); z1.lineTo(64f, 68f)
-                cv.drawPath(z1, p)
-                val z2 = Path()
-                z2.moveTo(76f, 40f); z2.lineTo(82f, 47f); z2.lineTo(76f, 54f); z2.lineTo(82f, 61f); z2.lineTo(76f, 68f)
-                cv.drawPath(z2, p)
-            }
-            else -> {
-                cv.drawArc(RectF(50f, 38f, 82f, 70f), -50f, 100f, false, p)
-                cv.drawArc(RectF(40f, 26f, 96f, 82f), -50f, 100f, false, p)
-            }
+        isi(kulit, 180)
+        cv.drawCircle(140f, 218f, 13f, p)
+        cv.drawCircle(260f, 218f, 13f, p)
+        cv.restore()
+
+        // not beterbangan saat musik diputar
+        if (aktif) {
+            gambarNot(cv, t, 28f, 120f, col, 0f, false)
+            gambarNot(cv, t, 338f, 110f, kulit, 0.8f, true)
+            gambarNot(cv, t, 300f, 55f, badan, 1.6f, false)
+        }
+
+        // tanda mode suara
+        if (mode == 0) {
+            isi(0xFFE53935.toInt())
+            cv.drawCircle(318f, 300f, 36f, p)
+            garis(Color.WHITE, 8f)
+            cv.drawLine(306f, 288f, 330f, 312f, p)
+            cv.drawLine(330f, 288f, 306f, 312f, p)
+        } else if (mode == 1) {
+            garis(col, 8f)
+            val kz = Path()
+            kz.moveTo(46f, 150f); kz.lineTo(31f, 175f); kz.lineTo(46f, 200f); kz.lineTo(31f, 225f); kz.lineTo(46f, 250f)
+            cv.drawPath(kz, p)
+            val kz2 = Path()
+            kz2.moveTo(354f, 150f); kz2.lineTo(369f, 175f); kz2.lineTo(354f, 200f); kz2.lineTo(369f, 225f); kz2.lineTo(354f, 250f)
+            cv.drawPath(kz2, p)
         }
     }
 }
