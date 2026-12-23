@@ -30,6 +30,9 @@ class MainActivity : Activity() {
 
     private var svRef: ScrollView? = null
     private var scrollSimpan = 0
+    private var resetScroll = false
+    private var halaman = 0
+    private lateinit var col: LinearLayout
     private val abu = 0xFFA0A8B0.toInt()
 
     private val bubbleColors = intArrayOf(
@@ -98,6 +101,18 @@ class MainActivity : Activity() {
         return l
     }
 
+    private fun masuk(v: View, atas: Int = 0, bawah: Int = 12) {
+        val lp = LinearLayout.LayoutParams(M, W)
+        lp.topMargin = d(atas)
+        lp.bottomMargin = d(bawah)
+        col.addView(v, lp)
+    }
+
+    private fun kepala(caption: String, judulHalaman: String) {
+        masuk(tv(caption, 14f, abu, true), 0, 0)
+        masuk(tv(judulHalaman, 36f, Color.WHITE, true), 0, 14)
+    }
+
     private fun colorRow(colors: IntArray, key: String, def: Int, after: () -> Unit): View {
         val sc = HorizontalScrollView(this)
         sc.isHorizontalScrollBarEnabled = false
@@ -117,6 +132,15 @@ class MainActivity : Activity() {
         }
         sc.addView(row)
         return sc
+    }
+
+    private fun saklar(teks: String, key: String, def: Int): Switch {
+        val s = Switch(this)
+        s.text = teks
+        s.setTextColor(Color.WHITE)
+        s.isChecked = Prefs.int(this, key, def) == 1
+        s.setOnCheckedChangeListener { _, on -> Prefs.setInt(this, key, if (on) 1 else 0) }
+        return s
     }
 
     private fun isOn() = Prefs.int(this, "bubble_on", 0) == 1
@@ -191,49 +215,21 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun buildUi() {
-        svRef?.let { scrollSimpan = it.scrollY }
+    private fun pilihHalaman(n: Int) {
+        halaman = n
+        resetScroll = true
+        buildUi()
+    }
+
+    // ================= HALAMAN 1: VOLUME =================
+    private fun halamanVolume() {
         val ak = aksen()
-
-        val root = FrameLayout(this)
-        val bgc = Prefs.int(this, "bg", 0xFF121212.toInt())
-        root.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(bgc, Color.BLACK))
-        val wall = File(filesDir, "wall.jpg")
-        if (Prefs.int(this, "wall", 0) == 1 && wall.exists()) {
-            val iv = ImageView(this)
-            iv.scaleType = ImageView.ScaleType.CENTER_CROP
-            iv.setImageBitmap(BitmapFactory.decodeFile(wall.path))
-            root.addView(iv, FrameLayout.LayoutParams(M, M))
-            val scrim = View(this)
-            scrim.setBackgroundColor(0x66000000)
-            root.addView(scrim, FrameLayout.LayoutParams(M, M))
-        }
-
-        val col = LinearLayout(this)
-        col.orientation = LinearLayout.VERTICAL
-        col.setPadding(d(16), d(44), d(16), d(120))
-        val sv = ScrollView(this)
-        sv.isVerticalScrollBarEnabled = false
-        sv.addView(col)
-        root.addView(sv, FrameLayout.LayoutParams(M, M))
-        svRef = sv
-
-        fun masuk(v: View, atas: Int = 0, bawah: Int = 12) {
-            val lp = LinearLayout.LayoutParams(M, W)
-            lp.topMargin = d(atas)
-            lp.bottomMargin = d(bawah)
-            col.addView(v, lp)
-        }
-
-        // ===== Beranda =====
         val tanggal = SimpleDateFormat("EEEE, d MMMM", Locale("id", "ID")).format(Date())
-        masuk(tv(tanggal, 14f, abu, true), 0, 0)
-        masuk(tv("Volumeku", 36f, Color.WHITE, true), 0, 14)
+        kepala(tanggal, "Volumeku")
 
         val hero = LinearLayout(this)
         hero.gravity = Gravity.CENTER_VERTICAL
         val pv = BubbleView(this, ak, Prefs.int(this, "shape", 0))
-        pv.aktif = false
         hero.addView(pv, LinearLayout.LayoutParams(d(76), d(76)))
         val tx = LinearLayout(this)
         tx.orientation = LinearLayout.VERTICAL
@@ -247,10 +243,13 @@ class MainActivity : Activity() {
         masuk(judul("Kontrol langsung", "Volume"), 4, 8)
         Prefs.order(this).forEach { masuk(card(VolUi.block(this, it, Color.WHITE))) }
         Ekstra.slider(this, Color.WHITE).forEach { masuk(card(it)) }
+    }
 
-        // ===== Profil =====
-        val tProfil = judul("Sekali ketuk", "Profil")
-        masuk(tProfil, 14, 8)
+    // ================= HALAMAN 2: PROFIL =================
+    private fun halamanProfil() {
+        val ak = aksen()
+        kepala("Sekali ketuk", "Profil")
+
         val profilBox = LinearLayout(this)
         profilBox.orientation = LinearLayout.VERTICAL
         profilBox.addView(tv("Atur volume dulu sesuai mau, lalu tekan Simpan di profil itu.", 12f, abu))
@@ -288,149 +287,6 @@ class MainActivity : Activity() {
         }, tambahLp)
         masuk(card(profilBox))
 
-        // ===== Tampilan =====
-        val tTampilan = judul("Gaya", "Tampilan")
-        masuk(tTampilan, 14, 8)
-
-        val sizeLabel = tv("Ukuran gelembung: ${Prefs.int(this, "size", 56)}", 14f)
-        val sizeBar = SeekBar(this)
-        sizeBar.max = 80
-        sizeBar.progress = Prefs.int(this, "size", 56) - 40
-        sizeBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                sizeLabel.text = "Ukuran gelembung: ${p + 40}"
-            }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {
-                Prefs.setInt(this@MainActivity, "size", (s?.progress ?: 16) + 40)
-                restartBubble()
-            }
-        })
-        masuk(card(vbox(
-            tv("Warna gelembung", 16f, Color.WHITE, true),
-            colorRow(bubbleColors, "bubble", bubbleColors[0]) { restartBubble(); buildUi() },
-            sizeLabel, sizeBar
-        )))
-
-        val bentuk = LinearLayout(this)
-        listOf("Bulat" to 0, "Kotak" to 1).forEach { (t, n) ->
-            val b = Gaya.pill(this, t, if (Prefs.int(this, "shape", 0) == n) ak else null) {
-                Prefs.setInt(this, "shape", n)
-                restartBubble()
-                buildUi()
-            }
-            val lp = LinearLayout.LayoutParams(0, W, 1f)
-            lp.setMargins(d(3), d(6), d(3), d(6))
-            bentuk.addView(b, lp)
-        }
-        val alphaLabel = tv("Kejelasan saat diam: ${Prefs.int(this, "alpha", 60)}% (100% = tidak memudar)", 14f)
-        val alphaBar = SeekBar(this)
-        alphaBar.max = 80
-        alphaBar.progress = Prefs.int(this, "alpha", 60) - 20
-        alphaBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                alphaLabel.text = "Kejelasan saat diam: ${p + 20}% (100% = tidak memudar)"
-            }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {
-                Prefs.setInt(this@MainActivity, "alpha", (s?.progress ?: 40) + 20)
-                restartBubble()
-            }
-        })
-        val snap = Switch(this)
-        snap.text = "Menempel ke tepi layar saat diam"
-        snap.setTextColor(Color.WHITE)
-        snap.isChecked = Prefs.int(this, "snap", 1) == 1
-        snap.setOnCheckedChangeListener { _, on -> Prefs.setInt(this, "snap", if (on) 1 else 0) }
-        masuk(card(vbox(tv("Bentuk & kejelasan", 16f, Color.WHITE, true), bentuk, alphaLabel, alphaBar, snap)))
-
-        val temaPanel = LinearLayout(this)
-        listOf("Gelap" to 0, "Terang" to 1).forEach { (t, n) ->
-            val b = Gaya.pill(this, t, if (Prefs.int(this, "panel_light", 0) == n) ak else null) {
-                Prefs.setInt(this, "panel_light", n)
-                buildUi()
-            }
-            val lp = LinearLayout.LayoutParams(0, W, 1f)
-            lp.setMargins(d(3), d(6), d(3), d(6))
-            temaPanel.addView(b, lp)
-        }
-        val ikutiLp = LinearLayout.LayoutParams(M, W)
-        ikutiLp.setMargins(d(3), d(2), d(3), d(2))
-        val ikuti = Gaya.pill(this, "Ikuti warna gelembung", if (Prefs.int(this, "panel_color", 0) == 0) ak else null) {
-            Prefs.setInt(this, "panel_color", 0)
-            buildUi()
-        }
-        masuk(card(vbox(
-            tv("Warna & tema panel", 16f, Color.WHITE, true),
-            colorRow(bubbleColors, "panel_color", 0) { buildUi() },
-            ikuti, temaPanel
-        )))
-
-        val pick = Gaya.pill(this, "Pilih wallpaper dari galeri", ak) {
-            val i = Intent(Intent.ACTION_GET_CONTENT)
-            i.type = "image/*"
-            startActivityForResult(i, 1)
-        }
-        val del = Gaya.pill(this, "Hapus wallpaper", null) { Prefs.setInt(this, "wall", 0); buildUi() }
-        val pickLp = LinearLayout.LayoutParams(M, W)
-        pickLp.setMargins(0, d(4), 0, d(4))
-        val delLp = LinearLayout.LayoutParams(M, W)
-        delLp.setMargins(0, d(4), 0, d(2))
-        masuk(card(vbox(tv("Latar aplikasi", 16f, Color.WHITE, true))))
-        // isi kartu latar ditambahkan di bawah ini agar tombol punya margin sendiri
-        (col.getChildAt(col.childCount - 1) as LinearLayout).apply {
-            addView(colorRow(bgColors, "bg", bgColors[0]) { Prefs.setInt(this@MainActivity, "wall", 0); buildUi() })
-            addView(pick, pickLp)
-            addView(del, delLp)
-        }
-
-        val order = Prefs.order(this)
-        val sus = LinearLayout(this)
-        sus.orientation = LinearLayout.VERTICAL
-        sus.addView(tv("Susunan tombol", 16f, Color.WHITE, true))
-        order.forEach { id ->
-            val row = LinearLayout(this)
-            row.gravity = Gravity.CENTER_VERTICAL
-            row.addView(tv(names[id] ?: id, 15f), LinearLayout.LayoutParams(0, W, 1f))
-            val up = Gaya.pill(this, "▲", null) { move(id, -1) }
-            val dn = Gaya.pill(this, "▼", null) { move(id, 1) }
-            val lp1 = LinearLayout.LayoutParams(d(56), W)
-            lp1.setMargins(d(3), d(5), d(3), d(5))
-            val lp2 = LinearLayout.LayoutParams(d(56), W)
-            lp2.setMargins(d(3), d(5), d(3), d(5))
-            row.addView(up, lp1)
-            row.addView(dn, lp2)
-            sus.addView(row)
-        }
-        masuk(card(sus))
-
-        // ===== Lainnya =====
-        val tLain = judul("Lebih banyak", "Lainnya")
-        masuk(tLain, 14, 8)
-
-        val dimAktif = if (Prefs.int(this, "dim_on", 0) == 1) Prefs.int(this, "dim", 0).coerceIn(0, 75) else 0
-        val dimLabel = tv("Redup layar ekstra: $dimAktif%", 14f)
-        val dimBar = SeekBar(this)
-        dimBar.max = 75
-        dimBar.progress = dimAktif
-        dimBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                dimLabel.text = "Redup layar ekstra: $p%"
-            }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {
-                val p = s?.progress ?: 0
-                Prefs.setInt(this@MainActivity, "dim", p)
-                Prefs.setInt(this@MainActivity, "dim_on", if (p > 0) 1 else 0)
-                kirimDim()
-            }
-        })
-        masuk(card(vbox(
-            tv("Redup layar ekstra", 16f, Color.WHITE, true),
-            tv("Menggelapkan layar lebih dari kecerahan terendah bawaan HP. Aktif saat gelembung menyala. Slider yang sama ada di panel gelembung.", 12f, abu),
-            dimLabel, dimBar
-        )))
-
         val pilihan = ArrayList<String>()
         pilihan.add("Tidak ada")
         for (i in 0 until ProfilVolume.jumlah(this)) pilihan.add(ProfilVolume.nama(this, i))
@@ -456,15 +312,186 @@ class MainActivity : Activity() {
             tv("Saat headset atau Bluetooth dicabut:", 13f),
             spinner("auto_off")
         )))
+    }
 
-        fun saklar(teks: String, key: String, def: Int): Switch {
-            val s = Switch(this)
-            s.text = teks
-            s.setTextColor(Color.WHITE)
-            s.isChecked = Prefs.int(this, key, def) == 1
-            s.setOnCheckedChangeListener { _, on -> Prefs.setInt(this, key, if (on) 1 else 0) }
-            return s
+    // ================= HALAMAN 3: TATA LETAK =================
+    private fun halamanLetak() {
+        kepala("Atur susunan dan ukuran", "Tata letak")
+
+        // susunan kontrol volume
+        val order = Prefs.order(this)
+        val sus = LinearLayout(this)
+        sus.orientation = LinearLayout.VERTICAL
+        sus.addView(tv("Urutan kontrol volume", 16f, Color.WHITE, true))
+        sus.addView(tv("Berlaku di layar Volume dan di panel gelembung.", 12f, abu))
+        order.forEach { id ->
+            val row = LinearLayout(this)
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.addView(tv(names[id] ?: id, 15f), LinearLayout.LayoutParams(0, W, 1f))
+            val up = Gaya.pill(this, "▲", null) { move(id, -1) }
+            val dn = Gaya.pill(this, "▼", null) { move(id, 1) }
+            val lp1 = LinearLayout.LayoutParams(d(56), W)
+            lp1.setMargins(d(3), d(5), d(3), d(5))
+            val lp2 = LinearLayout.LayoutParams(d(56), W)
+            lp2.setMargins(d(3), d(5), d(3), d(5))
+            row.addView(up, lp1)
+            row.addView(dn, lp2)
+            sus.addView(row)
         }
+        masuk(card(sus))
+
+        // ukuran gelembung
+        val sizeLabel = tv("Ukuran gelembung: ${Prefs.int(this, "size", 56)}", 14f)
+        val sizeBar = SeekBar(this)
+        sizeBar.max = 80
+        sizeBar.progress = Prefs.int(this, "size", 56) - 40
+        sizeBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                sizeLabel.text = "Ukuran gelembung: ${p + 40}"
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                Prefs.setInt(this@MainActivity, "size", (s?.progress ?: 16) + 40)
+                restartBubble()
+            }
+        })
+        masuk(card(vbox(tv("Gelembung", 16f, Color.WHITE, true), sizeLabel, sizeBar)))
+
+        // ukuran panel
+        val skala0 = Prefs.int(this, "panel_skala", 85).coerceIn(50, 130)
+        val panelLabel = tv("Ukuran panel: $skala0%", 14f)
+        val panelBar = SeekBar(this)
+        panelBar.max = 80
+        panelBar.progress = skala0 - 50
+        panelBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                panelLabel.text = "Ukuran panel: ${p + 50}%"
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                Prefs.setInt(this@MainActivity, "panel_skala", (s?.progress ?: 35) + 50)
+            }
+        })
+        masuk(card(vbox(
+            tv("Panel volume", 16f, Color.WHITE, true),
+            tv("Jendela yang muncul saat gelembung diketuk. Bisa juga diubah dengan tombol − dan + di panel.", 12f, abu),
+            panelLabel, panelBar
+        )))
+
+        // kejelasan & tepi layar
+        val alphaLabel = tv("Kejelasan saat diam: ${Prefs.int(this, "alpha", 60)}% (100% = tidak memudar)", 14f)
+        val alphaBar = SeekBar(this)
+        alphaBar.max = 80
+        alphaBar.progress = Prefs.int(this, "alpha", 60) - 20
+        alphaBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                alphaLabel.text = "Kejelasan saat diam: ${p + 20}% (100% = tidak memudar)"
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                Prefs.setInt(this@MainActivity, "alpha", (s?.progress ?: 40) + 20)
+                restartBubble()
+            }
+        })
+        masuk(card(vbox(
+            tv("Perilaku saat diam", 16f, Color.WHITE, true),
+            alphaLabel, alphaBar,
+            saklar("Menempel ke tepi layar saat diam", "snap", 1)
+        )))
+    }
+
+    // ================= HALAMAN 4: TEMA & WALLPAPER =================
+    private fun halamanTema() {
+        val ak = aksen()
+        kepala("Warna dan gambar", "Tema")
+
+        masuk(card(vbox(
+            tv("Warna headset gelembung", 16f, Color.WHITE, true),
+            colorRow(bubbleColors, "bubble", bubbleColors[0]) { restartBubble(); buildUi() }
+        )))
+
+        // wallpaper dan warna latar
+        val pick = Gaya.pill(this, "Pilih wallpaper dari galeri", ak) {
+            val i = Intent(Intent.ACTION_GET_CONTENT)
+            i.type = "image/*"
+            startActivityForResult(i, 1)
+        }
+        val del = Gaya.pill(this, "Hapus wallpaper", null) { Prefs.setInt(this, "wall", 0); buildUi() }
+        val latar = LinearLayout(this)
+        latar.orientation = LinearLayout.VERTICAL
+        latar.addView(tv("Wallpaper & warna latar", 16f, Color.WHITE, true))
+        latar.addView(colorRow(bgColors, "bg", bgColors[0]) { Prefs.setInt(this, "wall", 0); buildUi() })
+        val pickLp = LinearLayout.LayoutParams(M, W)
+        pickLp.setMargins(0, d(4), 0, d(4))
+        latar.addView(pick, pickLp)
+        val delLp = LinearLayout.LayoutParams(M, W)
+        delLp.setMargins(0, d(4), 0, d(2))
+        latar.addView(del, delLp)
+        masuk(card(latar))
+
+        // panel
+        val temaPanel = LinearLayout(this)
+        listOf("Gelap" to 0, "Terang" to 1).forEach { (t, n) ->
+            val b = Gaya.pill(this, t, if (Prefs.int(this, "panel_light", 0) == n) ak else null) {
+                Prefs.setInt(this, "panel_light", n)
+                buildUi()
+            }
+            val lp = LinearLayout.LayoutParams(0, W, 1f)
+            lp.setMargins(d(3), d(6), d(3), d(6))
+            temaPanel.addView(b, lp)
+        }
+        val ikuti = Gaya.pill(this, "Ikuti warna gelembung", if (Prefs.int(this, "panel_color", 0) == 0) ak else null) {
+            Prefs.setInt(this, "panel_color", 0)
+            buildUi()
+        }
+        masuk(card(vbox(
+            tv("Warna & tema panel", 16f, Color.WHITE, true),
+            colorRow(bubbleColors, "panel_color", 0) { buildUi() },
+            ikuti, temaPanel
+        )))
+
+        // ikon aplikasi
+        val ik = LinearLayout(this)
+        listOf(
+            Triple("Biru", "IconBiru", 0xFF2196F3.toInt()),
+            Triple("Merah", "IconMerah", 0xFFF44336.toInt()),
+            Triple("Hijau", "IconHijau", 0xFF4CAF50.toInt())
+        ).forEach { (t, n, w) ->
+            val b = Gaya.pill(this, t, w) { setIcon(n) }
+            val lp = LinearLayout.LayoutParams(0, W, 1f)
+            lp.setMargins(d(3), d(6), d(3), d(2))
+            ik.addView(b, lp)
+        }
+        masuk(card(vbox(tv("Warna ikon aplikasi", 16f, Color.WHITE, true), ik)))
+    }
+
+    // ================= HALAMAN 5: LAINNYA =================
+    private fun halamanLainnya() {
+        kepala("Fitur tambahan", "Lainnya")
+
+        val dimAktif = if (Prefs.int(this, "dim_on", 0) == 1) Prefs.int(this, "dim", 0).coerceIn(0, 75) else 0
+        val dimLabel = tv("Redup layar ekstra: $dimAktif%", 14f)
+        val dimBar = SeekBar(this)
+        dimBar.max = 75
+        dimBar.progress = dimAktif
+        dimBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                dimLabel.text = "Redup layar ekstra: $p%"
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                val p = s?.progress ?: 0
+                Prefs.setInt(this@MainActivity, "dim", p)
+                Prefs.setInt(this@MainActivity, "dim_on", if (p > 0) 1 else 0)
+                kirimDim()
+            }
+        })
+        masuk(card(vbox(
+            tv("Redup layar ekstra", 16f, Color.WHITE, true),
+            tv("Menggelapkan layar lebih dari kecerahan terendah bawaan HP. Aktif saat gelembung menyala. Slider yang sama ada di panel gelembung.", 12f, abu),
+            dimLabel, dimBar
+        )))
+
         masuk(card(vbox(
             tv("Opsi lain", 16f, Color.WHITE, true),
             saklar("Nyalakan gelembung otomatis saat HP menyala", "boot", 1),
@@ -515,21 +542,49 @@ class MainActivity : Activity() {
             tv("Hasilnya tergantung HP, bisa saja tidak terasa. Hanya aktif saat gelembung menyala.", 12f, abu),
             efekSw, bassLabel, bassBar, spPreset
         )))
+    }
 
-        val ik = LinearLayout(this)
-        listOf(
-            Triple("Biru", "IconBiru", 0xFF2196F3.toInt()),
-            Triple("Merah", "IconMerah", 0xFFF44336.toInt()),
-            Triple("Hijau", "IconHijau", 0xFF4CAF50.toInt())
-        ).forEach { (t, n, w) ->
-            val b = Gaya.pill(this, t, w) { setIcon(n) }
-            val lp = LinearLayout.LayoutParams(0, W, 1f)
-            lp.setMargins(d(3), d(6), d(3), d(2))
-            ik.addView(b, lp)
+    private fun buildUi() {
+        if (resetScroll) {
+            scrollSimpan = 0
+            resetScroll = false
+        } else {
+            svRef?.let { scrollSimpan = it.scrollY }
         }
-        masuk(card(vbox(tv("Warna ikon aplikasi", 16f, Color.WHITE, true), ik)))
+        val ak = aksen()
 
-        // ===== Bar menu melayang =====
+        val root = FrameLayout(this)
+        val bgc = Prefs.int(this, "bg", 0xFF121212.toInt())
+        root.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(bgc, Color.BLACK))
+        val wall = File(filesDir, "wall.jpg")
+        if (Prefs.int(this, "wall", 0) == 1 && wall.exists()) {
+            val iv = ImageView(this)
+            iv.scaleType = ImageView.ScaleType.CENTER_CROP
+            iv.setImageBitmap(BitmapFactory.decodeFile(wall.path))
+            root.addView(iv, FrameLayout.LayoutParams(M, M))
+            val scrim = View(this)
+            scrim.setBackgroundColor(0x66000000)
+            root.addView(scrim, FrameLayout.LayoutParams(M, M))
+        }
+
+        col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(d(16), d(44), d(16), d(120))
+        val sv = ScrollView(this)
+        sv.isVerticalScrollBarEnabled = false
+        sv.addView(col)
+        root.addView(sv, FrameLayout.LayoutParams(M, M))
+        svRef = sv
+
+        when (halaman) {
+            0 -> halamanVolume()
+            1 -> halamanProfil()
+            2 -> halamanLetak()
+            3 -> halamanTema()
+            else -> halamanLainnya()
+        }
+
+        // bar menu melayang: pindah halaman
         val nav = LinearLayout(this)
         nav.orientation = LinearLayout.HORIZONTAL
         nav.gravity = Gravity.CENTER
@@ -538,22 +593,23 @@ class MainActivity : Activity() {
         ng.setColor(0xF2121820.toInt())
         ng.setStroke(d(1), 0x33FFFFFF)
         nav.background = ng
-        nav.setPadding(d(6), d(6), d(6), d(6))
-        fun tab(t: String, target: View?) {
-            val b = Gaya.pill(this, t, null) {
-                sv.smoothScrollTo(0, if (target == null) 0 else maxOf(0, target.top - d(24)))
-            }
-            b.textSize = 12f
+        nav.setPadding(d(5), d(5), d(5), d(5))
+        fun tab(t: String, n: Int) {
+            val b = Gaya.pill(this, t, if (halaman == n) ak else null) { pilihHalaman(n) }
+            b.textSize = 11f
+            b.maxLines = 1
+            b.setPadding(d(2), d(10), d(2), d(10))
             val lp = LinearLayout.LayoutParams(0, W, 1f)
-            lp.setMargins(d(3), 0, d(3), 0)
+            lp.setMargins(d(2), 0, d(2), 0)
             nav.addView(b, lp)
         }
-        tab("Beranda", null)
-        tab("Profil", tProfil)
-        tab("Tampilan", tTampilan)
-        tab("Lainnya", tLain)
+        tab("Volume", 0)
+        tab("Profil", 1)
+        tab("Letak", 2)
+        tab("Tema", 3)
+        tab("Lainnya", 4)
         val navLp = FrameLayout.LayoutParams(M, W, Gravity.BOTTOM)
-        navLp.setMargins(d(16), 0, d(16), d(16))
+        navLp.setMargins(d(12), 0, d(12), d(16))
         root.addView(nav, navLp)
 
         setContentView(root)
